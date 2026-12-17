@@ -1,0 +1,20 @@
+## Interface: 120100, 16001
+## Title: |cffFFD100Xius|r Flight Map
+## Notes: Zoomable, pannable Flight Master map with route preview and search. /xfm
+## Author: Xius
+## Version: 1.0.0
+## IconTexture: Interface\Icons\Ability_Mount_Gryphon_01
+## Group: XiusCore
+## X-Part-Of: XiusCore
+## Dependencies: XiusCore
+## SavedVariables: XiusFlightMapDB
+
+Data.lua
+SatelliteTiles.lua
+TileEngine.lua
+FlightPaths.lua
+RouteCurves.lua
+Transit.lua
+Quests.lua
+FlightTimes.lua
+Core.lua
