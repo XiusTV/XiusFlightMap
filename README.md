@@ -1,12 +1,12 @@
 ## Xius Flight Map
 
-**Xius Flight Map** is a zoomable, pannable Flight Master map, multi-hop route preview, and Azeroth transit overlay built for **World of Warcraft: Forever** as a modular extension for **Xius Core**. View satellite-terrain continents over the unified Azeroth world map, preview multi-hop flight routes with duration estimates, search flight nodes, and trace boats, zeppelins, and the Deeprun Tram at a glance.
+**Xius Flight Map** is a zoomable, pannable Flight Master map, multi-hop route preview, and Azeroth transit overlay built for **World of Warcraft: Forever** as a modular extension for **Xius Core**. View high-detail, coastline-masked multi-LOD continent land maps over the unified Azeroth world map, preview multi-hop flight routes with duration estimates, search flight nodes, and trace boats, zeppelins, and the Deeprun Tram at a glance.
 
 ---
 
 ### Key Features
 
-- **Unified Azeroth & Satellite Terrain Map:** Seamlessly zoom and pan between the full Azeroth world map, high-detail coastline-masked satellite terrain for Eastern Kingdoms and Kalimdor, and Outland.
+- **Unified Azeroth & High-Detail Land Map:** Seamlessly zoom and pan between the full Azeroth world map, coastline-masked multi-LOD continent land maps for Eastern Kingdoms and Kalimdor, and Outland.
 - **High-Contrast Multi-Hop Flight Routes:** Clear two-pass flight curves with directional chevrons, numbered hop badges, focus isolation when hovering destinations, and measured/estimated travel times.
 - **Boats, Zeppelins & Deeprun Tram Overlay:** Toggleable open-ocean boat corridors, sky zeppelin paths, and tram connections with hub tooltips showing all linked destinations.
 - **Quest & Node Search Integration:** Search any flight master by name or zone and optionally overlay active quest markers directly on the flight map.

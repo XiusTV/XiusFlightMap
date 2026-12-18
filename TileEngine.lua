@@ -1,7 +1,7 @@
 --[[
-    Xius Flight Map — Multi-LOD Unified World & Satellite Continent Engine
-    Renders the blue Azeroth world map (WG) underneath coastline-masked native
-    satellite minimap tiles for Eastern Kingdoms & Kalimdor, plus Outland.
+    Xius Flight Map — Multi-LOD Unified World & Continent Land Engine
+    Renders the blue Azeroth world map (WG) underneath coastline-masked
+    multi-LOD continent land tiles for Eastern Kingdoms & Kalimdor, plus Outland.
 ]]
 
 local addonName, ns = ...
@@ -27,20 +27,16 @@ local WORLD_MAP_ID = 947
 local WORLD_BASE_W = 1500
 local WORLD_BASE_H = 1000
 local CACHE_LIMIT = 360
-local TILE_YARDS = 1600 / 3
 local MASK_ROOT = "Interface\\AddOns\\XiusFlightMap\\Textures\\Masks\\"
-local SAT_ROOT = "Interface\\AddOns\\XiusFlightMap\\Textures\\Satellite\\"
 local WG_BASE_TEX = Data.TILE_ROOT .. "WG\\5\\0_0.blp"
-local SAT_DETAIL_MAX_TILES = 48
+local LAND_DETAIL_MAX_TILES = 64
+local LAND_LOD2_SCALE = 2.2
+local LAND_LOD1_SCALE = 4.5
+local LAND_LOD_SUBLEVEL = { [3] = 0, [2] = 1, [1] = 2 }
 
 local MASK_FILES = {
     [0] = MASK_ROOT .. "ek_land.tga",
     [1] = MASK_ROOT .. "ka_land.tga",
-}
-
-local SAT_FILES = {
-    [0] = SAT_ROOT .. "ek_sat.tga",
-    [1] = SAT_ROOT .. "ka_sat.tga",
 }
 
 local CONTINENT_LAYER_BY_MAP = {
@@ -61,14 +57,13 @@ local state = {
     viewMode = "continent",
     usePainted = true,
     useUnifiedWorld = false,
-    satRoot = nil,
-    satContainers = {},
-    satBaseTex = {},
-    satMasks = {},
-    satDetailCache = {},
-    satDetailPool = {},
-    satDetailActive = 0,
-    satBounds = {},
+    landRoot = nil,
+    landContainers = {},
+    landMasks = {},
+    landTileCache = {},
+    landTilePool = {},
+    landActive = 0,
+    landBounds = {},
     preloadDone = false,
     rect = nil,
     contLayer = nil,
@@ -83,7 +78,7 @@ local state = {
     frameToken = 0,
 }
 
-local function UpdateSatBounds()
+local function UpdateLandBounds()
     local kx = WORLD_BASE_W / Data.WORLD.size[1]
     local ky = WORLD_BASE_H / Data.WORLD.size[2]
     for m, short in pairs(CONTINENT_LAYER_BY_MAP) do
@@ -94,7 +89,7 @@ local function UpdateSatBounds()
             local oy = (t.av + def.v0 * t.kv) * ky
             local cw = t.ku * (def.u1 - def.u0) * kx
             local ch = t.kv * (def.v1 - def.v0) * ky
-            state.satBounds[m] = { ox = ox, oy = oy, cw = cw, ch = ch, x0 = ox, y0 = oy, x1 = ox + cw, y1 = oy + ch }
+            state.landBounds[m] = { ox = ox, oy = oy, cw = cw, ch = ch, x0 = ox, y0 = oy, x1 = ox + cw, y1 = oy + ch }
         end
     end
 end
@@ -104,7 +99,7 @@ function TileEngine.Init(viewport)
         return state.canvas
     end
     state.viewport = viewport
-    UpdateSatBounds()
+    UpdateLandBounds()
 
     local canvas = CreateFrame("Frame", nil, viewport)
     canvas:SetSize(state.baseW, state.baseH)
@@ -131,27 +126,22 @@ function TileEngine.Init(viewport)
     cont:SetAllPoints(canvas)
     cont:SetFrameLevel(canvas:GetFrameLevel() + 2)
 
-    local satRoot = CreateFrame("Frame", nil, canvas)
-    satRoot:SetAllPoints(canvas)
-    satRoot:SetFrameLevel(canvas:GetFrameLevel() + 2)
-    satRoot:Hide()
-    state.satRoot = satRoot
+    local landRoot = CreateFrame("Frame", nil, canvas)
+    landRoot:SetAllPoints(canvas)
+    landRoot:SetFrameLevel(canvas:GetFrameLevel() + 2)
+    landRoot:Hide()
+    state.landRoot = landRoot
 
-    for m, b in pairs(state.satBounds) do
-        local cf = CreateFrame("Frame", nil, satRoot)
+    for m, b in pairs(state.landBounds) do
+        local cf = CreateFrame("Frame", nil, landRoot)
         cf:ClearAllPoints()
-        cf:SetPoint("TOPLEFT", satRoot, "TOPLEFT", b.ox, -b.oy)
+        cf:SetPoint("TOPLEFT", landRoot, "TOPLEFT", b.ox, -b.oy)
         cf:SetSize(b.cw, b.ch)
-        local baseSat = cf:CreateTexture(nil, "ARTWORK", nil, 0)
-        baseSat:SetAllPoints(cf)
-        baseSat:SetTexture(SAT_FILES[m], "CLAMP", "CLAMP", "LINEAR")
-        baseSat:Show()
         local maskTex = cf:CreateMaskTexture()
         maskTex:SetAllPoints(cf)
         maskTex:SetTexture(MASK_FILES[m], "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-        state.satContainers[m] = cf
-        state.satBaseTex[m] = baseSat
-        state.satMasks[m] = maskTex
+        state.landContainers[m] = cf
+        state.landMasks[m] = maskTex
     end
 
     local nativeLayer = CreateFrame("Frame", nil, canvas)
@@ -159,7 +149,7 @@ function TileEngine.Init(viewport)
     nativeLayer:SetFrameLevel(canvas:GetFrameLevel() + 3)
     nativeLayer:Hide()
 
-    state.layers = { world = bg, continent = cont, satellite = satRoot }
+    state.layers = { world = bg, continent = cont, land = landRoot }
     state.nativeLayer = nativeLayer
     return canvas
 end
@@ -189,7 +179,7 @@ function TileEngine.Preload()
     pf:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", -64, -64)
     pf:SetSize(8, 8)
     pf:SetAlpha(0.01)
-    local warmPaths = { WG_BASE_TEX, SAT_FILES[0], SAT_FILES[1], MASK_FILES[0], MASK_FILES[1] }
+    local warmPaths = { WG_BASE_TEX, MASK_FILES[0], MASK_FILES[1] }
     for i = 1, #warmPaths do
         local t = pf:CreateTexture(nil, "ARTWORK")
         t:SetAllPoints(pf)
@@ -214,7 +204,7 @@ function TileEngine.GetTileCount()
             end
         end
         if state.useUnifiedWorld then
-            n = n + 3 + (state.satDetailActive or 0)
+            n = n + 1 + (state.landActive or 0)
         end
     else
         for _, tex in ipairs(state.nativePool) do
@@ -226,22 +216,22 @@ function TileEngine.GetTileCount()
     return n
 end
 
-local function ParkSatDetailTiles()
-    for cacheKey, tex in pairs(state.satDetailCache) do
+local function ParkLandTiles()
+    for cacheKey, tex in pairs(state.landTileCache) do
         tex:Hide()
-        state.satDetailCache[cacheKey] = nil
-        state.satDetailPool[#state.satDetailPool + 1] = tex
+        state.landTileCache[cacheKey] = nil
+        state.landTilePool[#state.landTilePool + 1] = tex
     end
-    state.satDetailActive = 0
+    state.landActive = 0
 end
 
 local function ParkAllTiles()
     for _, tex in pairs(state.cache) do
         tex:Hide()
     end
-    ParkSatDetailTiles()
-    if state.satRoot then
-        state.satRoot:Hide()
+    ParkLandTiles()
+    if state.landRoot then
+        state.landRoot:Hide()
     end
     for _, tex in ipairs(state.nativePool) do
         tex:Hide()
@@ -264,7 +254,7 @@ local function SetupNativeOutland(mapID)
     state.useUnifiedWorld = false
     if state.layers.world then state.layers.world:Hide() end
     if state.layers.continent then state.layers.continent:Hide() end
-    if state.satRoot then state.satRoot:Hide() end
+    if state.landRoot then state.landRoot:Hide() end
     if state.nativeLayer then state.nativeLayer:Show() end
     ParkAllTiles()
 
@@ -312,93 +302,143 @@ local function SetupNativeOutland(mapID)
     end
 end
 
-local function EnsureSatDetailTile(mapIndex, key, fid, tx, ty, def, skx, sky, pw, ph, cf, maskTex)
-    local cacheKey = mapIndex * 4096 + key
-    local tex = state.satDetailCache[cacheKey]
+local function EnsureLandTile(mapIndex, landCanvas, lvl, lod, col, row, idx, def, skx, sky, cf, maskTex)
+    local cacheKey = mapIndex * 65536 + lvl * 16384 + idx
+    local tex = state.landTileCache[cacheKey]
     if not tex then
-        tex = table_remove(state.satDetailPool)
+        tex = table_remove(state.landTilePool)
         if not tex then
-            tex = cf:CreateTexture(nil, "ARTWORK", nil, 1)
+            tex = cf:CreateTexture(nil, "ARTWORK", nil, LAND_LOD_SUBLEVEL[lvl] or 0)
         elseif tex:GetParent() ~= cf then
             tex:SetParent(cf)
         end
-        if tex._satMask ~= maskTex then
-            if tex._satMask and tex.RemoveMaskTexture then
-                pcall(tex.RemoveMaskTexture, tex, tex._satMask)
+        tex:SetDrawLayer("ARTWORK", LAND_LOD_SUBLEVEL[lvl] or 0)
+        if tex._landMask ~= maskTex then
+            if tex._landMask and tex.RemoveMaskTexture then
+                pcall(tex.RemoveMaskTexture, tex, tex._landMask)
             end
             if maskTex and tex.AddMaskTexture then
                 tex:AddMaskTexture(maskTex)
             end
-            tex._satMask = maskTex
+            tex._landMask = maskTex
         end
-        local tu0 = (tx - 32) * TILE_YARDS
-        local tv0 = (ty - 32) * TILE_YARDS
+        local left = col * lod.stride
+        local top = row * lod.stride
+        local w = (col < lod.cols - 1) and lod.stride or (lod.width - left)
+        local h = (row < lod.rows - 1) and lod.stride or (lod.height - top)
+        local tu0 = -landCanvas.ymax + left / lod.scale
+        local tv0 = -landCanvas.xmax + top / lod.scale
+        local tu1 = -landCanvas.ymax + (left + w) / lod.scale
+        local tv1 = -landCanvas.xmax + (top + h) / lod.scale
         local px = (tu0 - def.u0) * skx
         local py = (tv0 - def.v0) * sky
+        local pw = (tu1 - tu0) * skx
+        local ph = (tv1 - tv0) * sky
+        local tileSize = landCanvas.tile or 512
+        local path = Data.LAND_TILE_ROOT .. landCanvas.dir .. "\\" .. lvl .. "\\" .. row .. "_" .. col .. ".blp"
         tex:ClearAllPoints()
         tex:SetPoint("TOPLEFT", cf, "TOPLEFT", px, -py)
         tex:SetSize(pw, ph)
-        tex:SetTexCoord(0, 1, 0, 1)
+        tex:SetTexCoord(0, w / tileSize, 0, h / tileSize)
+        if tex.SetSnapToPixelGrid then
+            tex:SetSnapToPixelGrid(false)
+        end
+        if tex.SetTexelSnappingBias then
+            tex:SetTexelSnappingBias(0)
+        end
         tex:SetVertexColor(1, 1, 1, 1)
-        tex:SetTexture(fid, "CLAMP", "CLAMP", "LINEAR")
+        tex:SetTexture(path, "CLAMP", "CLAMP", "LINEAR")
         tex:Show()
-        state.satDetailCache[cacheKey] = tex
+        state.landTileCache[cacheKey] = tex
     end
-    tex._satToken = state.frameToken
+    tex._landToken = state.frameToken
 end
 
-local function UpdateSatelliteDetail(vx0, vy0, vx1, vy1)
-    local kx = WORLD_BASE_W / Data.WORLD.size[1]
-    local ky = WORLD_BASE_H / Data.WORLD.size[2]
-    local active = 0
-    for m = 0, 1 do
-        local b = state.satBounds[m]
-        local cf = state.satContainers[m]
-        local short = CONTINENT_LAYER_BY_MAP[m]
-        local def = short and Data.LAYERS[short]
-        local t = Data.WORLD.maps[m]
-        local tiles = Data.SATELLITE_TILES and Data.SATELLITE_TILES[m]
-        local maskTex = state.satMasks[m]
-        if b and cf and def and t and tiles and vx1 >= b.x0 and vx0 <= b.x1 and vy1 >= b.y0 and vy0 <= b.y1 then
-            local ix0 = math_max(b.x0, vx0)
-            local ix1 = math_min(b.x1, vx1)
-            local iy0 = math_max(b.y0, vy0)
-            local iy1 = math_min(b.y1, vy1)
-            local uMin = (ix0 / kx - t.au) / t.ku
-            local uMax = (ix1 / kx - t.au) / t.ku
-            local vMin = (iy0 / ky - t.av) / t.kv
-            local vMax = (iy1 / ky - t.av) / t.kv
-            local tx0 = math_max(0, math_floor(32 + uMin / TILE_YARDS))
-            local tx1 = math_min(63, math_floor(32 + uMax / TILE_YARDS))
-            local ty0 = math_max(0, math_floor(32 + vMin / TILE_YARDS))
-            local ty1 = math_min(63, math_floor(32 + vMax / TILE_YARDS))
-            local count = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
-            if count > 0 and count <= SAT_DETAIL_MAX_TILES then
-                local skx = t.ku * kx
-                local sky = t.kv * ky
-                local pw = TILE_YARDS * skx + 0.35
-                local ph = TILE_YARDS * sky + 0.35
-                for tx = tx0, tx1 do
-                    for ty = ty0, ty1 do
-                        local key = tx * 64 + ty
-                        local fid = tiles[key]
-                        if fid then
-                            EnsureSatDetailTile(m, key, fid, tx, ty, def, skx, sky, pw, ph, cf, maskTex)
-                            active = active + 1
-                        end
+local function DrawLandLOD(mapIndex, landCanvas, lvl, def, t, kx, ky, ix0, iy0, ix1, iy1, cf, maskTex, enforceCap)
+    local lod = landCanvas.lods and landCanvas.lods[lvl]
+    if not lod then
+        return 0
+    end
+    local uMin = (ix0 / kx - t.au) / t.ku
+    local uMax = (ix1 / kx - t.au) / t.ku
+    local vMin = (iy0 / ky - t.av) / t.kv
+    local vMax = (iy1 / ky - t.av) / t.kv
+    local c0 = math_max(0, math_floor((uMin + landCanvas.ymax) * lod.scale / lod.stride))
+    local c1 = math_min(lod.cols - 1, math_floor((uMax + landCanvas.ymax) * lod.scale / lod.stride))
+    local r0 = math_max(0, math_floor((vMin + landCanvas.xmax) * lod.scale / lod.stride))
+    local r1 = math_min(lod.rows - 1, math_floor((vMax + landCanvas.xmax) * lod.scale / lod.stride))
+    if c1 < c0 or r1 < r0 then
+        return 0
+    end
+    local tiles = lod.tiles
+    if enforceCap then
+        local needed = 0
+        for row = r0, r1 do
+            local rowOff = row * lod.cols
+            for col = c0, c1 do
+                if tiles[rowOff + col] then
+                    needed = needed + 1
+                    if needed > LAND_DETAIL_MAX_TILES then
+                        return 0
                     end
                 end
             end
         end
     end
-    for cacheKey, tex in pairs(state.satDetailCache) do
-        if tex._satToken ~= state.frameToken then
-            tex:Hide()
-            state.satDetailCache[cacheKey] = nil
-            state.satDetailPool[#state.satDetailPool + 1] = tex
+    local skx = t.ku * kx
+    local sky = t.kv * ky
+    local drawn = 0
+    for row = r0, r1 do
+        local rowOff = row * lod.cols
+        for col = c0, c1 do
+            local idx = rowOff + col
+            if tiles[idx] then
+                EnsureLandTile(mapIndex, landCanvas, lvl, lod, col, row, idx, def, skx, sky, cf, maskTex)
+                drawn = drawn + 1
+            end
         end
     end
-    state.satDetailActive = active
+    return drawn
+end
+
+local function UpdateLandTiles(vx0, vy0, vx1, vy1, scale)
+    local landCanvases = Data.LAND_CANVASES
+    if not landCanvases then
+        return
+    end
+    local kx = WORLD_BASE_W / Data.WORLD.size[1]
+    local ky = WORLD_BASE_H / Data.WORLD.size[2]
+    local active = 0
+    for m = 0, 1 do
+        local b = state.landBounds[m]
+        local cf = state.landContainers[m]
+        local short = CONTINENT_LAYER_BY_MAP[m]
+        local def = short and Data.LAYERS[short]
+        local t = Data.WORLD.maps[m]
+        local lc = landCanvases[m]
+        local maskTex = state.landMasks[m]
+        if b and cf and def and t and lc and vx1 >= b.x0 and vx0 <= b.x1 and vy1 >= b.y0 and vy0 <= b.y1 then
+            local ix0 = math_max(b.x0, vx0)
+            local ix1 = math_min(b.x1, vx1)
+            local iy0 = math_max(b.y0, vy0)
+            local iy1 = math_min(b.y1, vy1)
+            active = active + DrawLandLOD(m, lc, 3, def, t, kx, ky, ix0, iy0, ix1, iy1, cf, maskTex, false)
+            if scale >= LAND_LOD2_SCALE then
+                active = active + DrawLandLOD(m, lc, 2, def, t, kx, ky, ix0, iy0, ix1, iy1, cf, maskTex, true)
+            end
+            if scale >= LAND_LOD1_SCALE then
+                active = active + DrawLandLOD(m, lc, 1, def, t, kx, ky, ix0, iy0, ix1, iy1, cf, maskTex, true)
+            end
+        end
+    end
+    for cacheKey, tex in pairs(state.landTileCache) do
+        if tex._landToken ~= state.frameToken then
+            tex:Hide()
+            state.landTileCache[cacheKey] = nil
+            state.landTilePool[#state.landTilePool + 1] = tex
+        end
+    end
+    state.landActive = active
 end
 
 local function LayerForContinent(uiMapID)
@@ -437,7 +477,7 @@ function TileEngine.SetMap(uiMapID, viewMode)
     end
 
     -- Azeroth (Eastern Kingdoms / Kalimdor / World): unified 1500x1000 blue WG
-    -- world map with coastline-masked native satellite terrain continents on top.
+    -- world map with coastline-masked multi-LOD continent land tiles on top.
     state.usePainted = true
     state.useUnifiedWorld = true
     state.displayMapID = (mode == "world") and WORLD_MAP_ID or uiMapID
@@ -460,12 +500,12 @@ function TileEngine.SetMap(uiMapID, viewMode)
     if state.layers.continent then
         state.layers.continent:Hide()
     end
-    if state.satRoot then
-        state.satRoot:Show()
+    if state.landRoot then
+        state.landRoot:Show()
     end
     for m = 0, 1 do
-        if state.satContainers[m] then
-            state.satContainers[m]:Show()
+        if state.landContainers[m] then
+            state.landContainers[m]:Show()
         end
     end
 
@@ -817,7 +857,7 @@ function TileEngine.UpdateVisibleTiles(viewW, viewH, panX, panY, scale)
     local vy1 = vy0 + viewH / scale
 
     if state.useUnifiedWorld then
-        UpdateSatelliteDetail(vx0, vy0, vx1, vy1)
+        UpdateLandTiles(vx0, vy0, vx1, vy1, scale)
     end
 
     for _, p in ipairs(state.placements) do
