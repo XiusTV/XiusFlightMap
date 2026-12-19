@@ -15,6 +15,7 @@
 - **Show on the Map:** Toggle quests, dungeon entrances, gathering spots, learned NPCs, city maps, group members, and the other faction's cities.
 - **GPS:** Ctrl-click the map, or click a list entry, to set a destination. A simple arrow and a small distance popup point the way. `/xfm gps` clears it.
 - **Player Arrow Size:** Settings can enlarge the player arrow from 100% to 300%.
+- **Map Settings:** `/xfm options` opens a movable, resizable settings window for the sea, player arrow, combat opacity, the side list, and GPS. The Show on the map menu also opens Settings.
 - **Quick Toggle Controls:** Toggle node names, flight routes, transit overlays, quest markers, Continent/World view, and Warm/Black frame themes straight from the map header.
 - **Combat-Safe Architecture:** Built around protected combat-value rules to keep the native taxi interface safe from frame taint or Lua errors.
 

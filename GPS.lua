@@ -182,7 +182,12 @@ local function EnsurePopup()
         title:SetWordWrap(false)
     end
     f.title = title
-    f:SetScript("OnDragStart", f.StartMoving)
+    f:SetScript("OnDragStart", function(self)
+        if DB().gpsLockPopup then
+            return
+        end
+        self:StartMoving()
+    end)
     f:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         SavePoint(self, "gpsPopupPos")
@@ -296,6 +301,8 @@ function GPS.Update()
     end
     if db.gpsPopup ~= false then
         local popup = EnsurePopup()
+        local popupScale = Safe.Number(db.gpsPopupScale, 1) or 1
+        popup:SetScale(popupScale)
         popup:Show()
         if yards then
             popup.dist:SetText(string_format("%d yd", math_floor(yards + 0.5)))

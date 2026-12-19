@@ -2611,12 +2611,12 @@ function ns.OpenMap(continentID, isPreview)
         end)
     end
 
-        if db.combatOpacity and db.combatOpacity < 1 and InCombatLockdown and InCombatLockdown() then
-            f:SetAlpha(db.combatOpacity)
-        else
-            f:SetAlpha(1)
-        end
-        if db.centerOnCurrent then
+    if db.combatOpacity and db.combatOpacity < 1 and InCombatLockdown and InCombatLockdown() then
+        f:SetAlpha(db.combatOpacity)
+    else
+        f:SetAlpha(1)
+    end
+    if db.centerOnCurrent then
         for _, node in ipairs(State.nodes) do
             if node.kind == "CURRENT" then
                 UI.CenterOnNode(node, 2.2, true)
