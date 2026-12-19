@@ -45,7 +45,6 @@ local TABS = {
 local SHOW_ITEMS = {
     { key = "showQuests", label = "Quests" },
     { key = "showBosses", label = "Bosses" },
-    { key = "questsAccept", label = "Quests to accept", locked = true },
     { key = "showGathering", label = "Gathering" },
     { key = "showNPCs", label = "NPCs" },
     { key = "showInteriors", label = "Interiors" },
@@ -196,7 +195,7 @@ local function BuildShops()
     local y = 4
     local list = ns.Services and ns.Services.List("shop") or {}
     if #list == 0 then
-        y = y + AddRow(y, "Visit a merchant to record the shop.", pal.mute, nil, nil, nil, 28)
+        y = y + AddRow(y, "The game does not list merchants on the map. Visit a shop to record it.", pal.mute, nil, nil, nil, 36)
         return y
     end
     for _, rec in ipairs(list) do
@@ -229,7 +228,7 @@ local function BuildTrainers()
     local y = 4
     local list = ns.Services and ns.Services.List("trainer") or {}
     if #list == 0 then
-        y = y + AddRow(y, "Visit a trainer to record them.", pal.mute, nil, nil, nil, 28)
+        y = y + AddRow(y, "The game does not list trainers on the map. Visit a trainer to record them.", pal.mute, nil, nil, nil, 36)
         y = y + AddRow(y, "Groups stay collapsed until you open one.", pal.mute, nil, nil, nil, 16)
         return y
     end
@@ -316,10 +315,6 @@ function Guide.TogglePanel()
 end
 
 local function ToggleShowItem(item)
-    if item.locked then
-        ns.Print("Quests to accept is not included. This map lists quests already in your log.")
-        return
-    end
     local db = DB()
     if item.key == "showQuests" then
         db.showQuests = db.showQuests == false
@@ -346,9 +341,7 @@ function Guide.RefreshShowMenu()
     for _, btn in ipairs(state.showButtons or {}) do
         local item = btn._item
         local on
-        if item.locked then
-            on = false
-        elseif item.key == "showQuests" then
+        if item.key == "showQuests" then
             on = db.showQuests ~= false
         elseif item.key == "showOtherFaction" then
             on = db.showOtherFaction == true
@@ -357,13 +350,13 @@ function Guide.RefreshShowMenu()
         end
         btn.check:SetShown(on)
         local pal = Theme.GetPalette()
-        btn.text:SetTextColor((item.locked and pal.mute or pal.ink)[1], (item.locked and pal.mute or pal.ink)[2], (item.locked and pal.mute or pal.ink)[3])
+        btn.text:SetTextColor(pal.ink[1], pal.ink[2], pal.ink[3])
     end
 end
 
 local function BuildShowMenu(parent)
     local menu = CreateFrame("Frame", nil, parent)
-    menu:SetSize(188, 196)
+    menu:SetSize(188, 176)
     menu:SetFrameStrata("DIALOG")
     menu:SetPoint("TOPLEFT", parent, "TOPLEFT", 8, -8)
     menu:EnableMouse(true)
@@ -384,7 +377,7 @@ local function BuildShowMenu(parent)
         btn.check = check
         local text = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         text:SetPoint("LEFT", 16, 0)
-        text:SetText(item.locked and (item.label .. " (not included)") or item.label)
+        text:SetText(item.label)
         btn.text = text
         btn._item = item
         btn:SetScript("OnClick", function()

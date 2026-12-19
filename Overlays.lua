@@ -12,6 +12,7 @@ local pcall = pcall
 local type = type
 local math_floor = math.floor
 local math_max = math.max
+local math_min = math.min
 local string_format = string.format
 local CreateFrame = CreateFrame
 
@@ -102,6 +103,14 @@ local function Acquire()
         GameTooltip:Hide()
     end)
     btn:SetScript("OnClick", function(self)
+        if self.followUnit and DB().followOnClick ~= false and ns.State then
+            if ns.State.followUnit == self.followUnit then
+                ns.State.followUnit = nil
+            else
+                ns.State.followUnit = self.followUnit
+            end
+            return
+        end
         if self.detailMap and Overlays.OpenDetail then
             Overlays.OpenDetail(self.detailMap, self.tip)
             return
@@ -119,6 +128,7 @@ local function ReleaseAll()
         btn:Hide()
         btn.gps = nil
         btn.detailMap = nil
+        btn.followUnit = nil
         state.pool[#state.pool + 1] = btn
         state.active[i] = nil
     end
@@ -142,9 +152,11 @@ local function Place(cam, vw, vh, cx, cy, size, texture, tip, tip2, gps, detailM
     btn.tip2 = tip2
     btn.gps = gps
     btn.detailMap = detailMap
+    btn.followUnit = nil
     btn.label:SetText("")
     btn:Show()
     state.active[#state.active + 1] = btn
+    return btn
 end
 
 local function ScanMaps(callback)
@@ -193,10 +205,19 @@ local function AddBosses(cam, vw, vh)
                 if x and y then
                     local cx, cy = Project(mapID, x, y)
                     local name = Safe.String(info.name, "Dungeon") or "Dungeon"
+                    local detailMap = nil
+                    local journalID = Safe.Number(info.journalInstanceID)
+                    if journalID and type(EJ_GetInstanceInfo) == "function" then
+                        local okI, _, _, _, _, _, _, areaMap = pcall(EJ_GetInstanceInfo, journalID)
+                        areaMap = okI and Safe.Number(areaMap) or nil
+                        if areaMap and areaMap > 0 then
+                            detailMap = areaMap
+                        end
+                    end
                     Place(cam, vw, vh, cx, cy, Data.ScaleOverlayIcon(16),
                         "Interface\\Icons\\INV_Misc_Head_Dragon_01",
-                        name, "Dungeon entrance. Click to set GPS.",
-                        { mapID = mapID, x = x, y = y }, nil)
+                        name, detailMap and "Dungeon entrance. Click to open its map." or "Dungeon entrance. Click to set GPS.",
+                        detailMap and nil or { mapID = mapID, x = x, y = y }, detailMap)
                 end
             end
         end
@@ -247,6 +268,71 @@ local function AddCities(cam, vw, vh, otherOnly)
     end)
 end
 
+local function AddMapLinks(cam, vw, vh)
+    if not (C_Map and C_Map.GetMapLinksForMap) then
+        return
+    end
+    ScanMaps(function(mapID)
+        local ok, links = pcall(C_Map.GetMapLinksForMap, mapID)
+        if not ok or type(links) ~= "table" or Safe.IsSecret(links) then
+            return
+        end
+        for _, link in ipairs(links) do
+            if type(link) == "table" and not Safe.IsSecret(link) and link.position and link.position.GetXY then
+                local linked = Safe.Number(link.linkedUiMapID)
+                if linked and linked > 0 and not CITY_MAPS[linked] then
+                    local okXY, x, y = pcall(link.position.GetXY, link.position)
+                    x = okXY and Safe.Number(x) or nil
+                    y = okXY and Safe.Number(y) or nil
+                    if x and y then
+                        local cx, cy = Project(mapID, x, y)
+                        local name = Safe.String(link.name, "") or MapName(linked)
+                        Place(cam, vw, vh, cx, cy, Data.ScaleOverlayIcon(14),
+                            "Interface\\Icons\\INV_Misc_Map_01",
+                            name ~= "" and name or "Interior",
+                            "Click to open this map.",
+                            nil, linked)
+                    end
+                end
+            end
+        end
+    end)
+end
+
+local function AddPlaceNames(cam, vw, vh)
+    if DB().showPlaceNames == false or not (C_Map and C_Map.GetMapChildrenInfo) then
+        return
+    end
+    local bw, bh = Tiles.GetDimensions()
+    local base = math_min(vw / math_max(1, bw), vh / math_max(1, bh))
+    if cam.scale < base * 1.35 then
+        return
+    end
+    ScanMaps(function(mapID)
+        local ok, kids = pcall(C_Map.GetMapChildrenInfo, mapID)
+        if not ok or type(kids) ~= "table" or Safe.IsSecret(kids) then
+            return
+        end
+        for _, child in ipairs(kids) do
+            local zoneID = type(child) == "table" and Safe.Number(child.mapID) or nil
+            if zoneID then
+                local mx, my = CityCenter(zoneID, mapID)
+                if mx then
+                    local cx, cy = Project(mapID, mx, my)
+                    local name = Safe.String(child.name, "") or MapName(zoneID)
+                    local pin = Place(cam, vw, vh, cx, cy, 8,
+                        "Interface\\Buttons\\WHITE8X8",
+                        name, nil, nil, nil)
+                    if pin then
+                        pin.icon:SetVertexColor(1, 1, 1, 0)
+                        pin.label:SetText(name)
+                    end
+                end
+            end
+        end
+    end)
+end
+
 local function AddGathering(cam, vw, vh)
     if DB().showGathering == false or not ns.Services then
         return
@@ -290,9 +376,15 @@ local function AddGroup(cam, vw, vh)
             local cx, cy = Tiles.UnitCanvasPos(unit)
             if cx then
                 local name = UnitName and Safe.String(select(2, pcall(UnitName, unit)), unit) or unit
-                Place(cam, vw, vh, cx, cy, Data.ScaleOverlayIcon(14),
+                local pin = Place(cam, vw, vh, cx, cy, Data.ScaleOverlayIcon(16),
                     "Interface\\Minimap\\PartyMemberBlip",
-                    name, "Group member", nil, nil)
+                    name, "Group member. Click to follow.", nil, nil)
+                if pin then
+                    pin.followUnit = unit
+                    if type(SetPortraitTexture) == "function" and pin.icon then
+                        pcall(SetPortraitTexture, pin.icon, unit)
+                    end
+                end
             end
         end
     end
@@ -396,12 +488,32 @@ function Overlays.Init(viewport)
     layer:EnableMouse(false)
     state.layer = layer
 
-    local arrow = CreateFrame("Frame", nil, layer)
+    local arrow = CreateFrame("Button", nil, layer)
     arrow:SetSize(18, 18)
+    arrow:EnableMouse(true)
     local tex = arrow:CreateTexture(nil, "OVERLAY")
     tex:SetAllPoints()
     tex:SetTexture("Interface\\Minimap\\MinimapArrow")
     arrow.tex = tex
+    arrow:SetScript("OnClick", function()
+        if DB().followOnClick == false or not ns.State then
+            return
+        end
+        if ns.State.followUnit == "player" then
+            ns.State.followUnit = nil
+        else
+            ns.State.followUnit = "player"
+        end
+    end)
+    arrow:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText("You")
+        GameTooltip:AddLine("Click to follow.", 1, 1, 1)
+        GameTooltip:Show()
+    end)
+    arrow:SetScript("OnLeave", function()
+        GameTooltip:Hide()
+    end)
     arrow:Hide()
     state.player = arrow
 
@@ -427,8 +539,12 @@ function Overlays.Init(viewport)
         end
         self.acc = 0
         Overlays.Refresh()
-        if DB().followPlayer and ns.UI.FollowPlayer then
-            ns.UI.FollowPlayer()
+        local unit = ns.State and ns.State.followUnit
+        if not unit and DB().followPlayer then
+            unit = "player"
+        end
+        if unit and ns.UI and ns.UI.FollowUnit then
+            ns.UI.FollowUnit(unit)
         end
     end)
     state.ticker = ticker
@@ -481,6 +597,10 @@ function Overlays.Refresh(cam, vw, vh)
     if DB().showOtherFaction then
         AddCities(cam, vw, vh, true)
     end
+    if DB().showInteriors ~= false then
+        AddMapLinks(cam, vw, vh)
+    end
+    AddPlaceNames(cam, vw, vh)
     AddGathering(cam, vw, vh)
     AddNPCs(cam, vw, vh)
     AddGroup(cam, vw, vh)

@@ -7,11 +7,8 @@
 local _, ns = ...
 
 local ipairs = ipairs
-local math_floor = math.floor
 local math_max = math.max
 
-local Safe = ns.Safe
-local Data = ns.Data
 local Tiles = ns.TileEngine
 local SeaDecor = {}
 ns.SeaDecor = SeaDecor
@@ -19,7 +16,8 @@ ns.SeaDecor = SeaDecor
 local SEA = "Interface\\AddOns\\XiusFlightMap\\Textures\\Sea\\"
 
 -- Normalized canvas positions. Azeroth uses the unified 1500x1000 canvas.
--- Outland uses the native continent map; decorations stay in the outer margin.
+-- Outland and city maps use the client's own full parchment art, so these
+-- decorations stay off there.
 local AZEROTH = {
     { tex = "whirl", x = 0.505, y = 0.500, w = 78, h = 78 },
     { tex = "compass", x = 0.455, y = 0.860, w = 42, h = 42 },
@@ -45,26 +43,6 @@ local AZEROTH = {
     { tex = "waves", x = 0.610, y = 0.470, w = 42, h = 20 },
     { tex = "waves", x = 0.120, y = 0.480, w = 40, h = 20 },
     { tex = "waves", x = 0.900, y = 0.560, w = 40, h = 20 },
-}
-
-local OUTLAND = {
-    { tex = "island_a", x = 0.07, y = 0.10, w = 70, h = 52 },
-    { tex = "island_b", x = 0.93, y = 0.12, w = 62, h = 46 },
-    { tex = "island_c", x = 0.08, y = 0.88, w = 48, h = 58 },
-    { tex = "islet", x = 0.92, y = 0.86, w = 40, h = 30 },
-    { tex = "rocks", x = 0.50, y = 0.06, w = 34, h = 24 },
-    { tex = "rocks", x = 0.48, y = 0.94, w = 32, h = 22 },
-    { tex = "islet", x = 0.05, y = 0.48, w = 36, h = 26 },
-    { tex = "island_b", x = 0.95, y = 0.52, w = 50, h = 38 },
-    { tex = "ship", x = 0.12, y = 0.30, w = 42, h = 28 },
-    { tex = "ship", x = 0.88, y = 0.70, w = 40, h = 26 },
-    { tex = "serpent", x = 0.14, y = 0.72, w = 58, h = 28 },
-    { tex = "compass", x = 0.90, y = 0.32, w = 40, h = 40 },
-    { tex = "waves", x = 0.18, y = 0.18, w = 56, h = 28 },
-    { tex = "waves", x = 0.82, y = 0.20, w = 56, h = 28 },
-    { tex = "waves", x = 0.20, y = 0.82, w = 52, h = 26 },
-    { tex = "waves", x = 0.78, y = 0.84, w = 52, h = 26 },
-    { tex = "whirl", x = 0.50, y = 0.50, w = 0, h = 0 },
 }
 
 local state = {
@@ -127,16 +105,14 @@ function SeaDecor.Refresh()
     local display = Tiles.GetDisplayMapID()
     local list = AZEROTH
     local painted = display == 947 or display == 1414 or display == 1415
-    if display == 1945 then
-        list = OUTLAND
-        painted = false
-    elseif not painted then
+    if not painted then
+        -- Native Outland, city, and zone art already covers the whole map.
         state.layer:Hide()
         return
     end
-    -- Painted ocean already carries ships and a whirl; parchment and Outland
-    -- get the full set. Extra islands still draw on the painted sea.
-    local parchment = (not painted) or (Tiles.GetSeaStyle and Tiles.GetSeaStyle() == "parchment")
+    -- Painted ocean already carries ships and a whirl. Parchment gets the full set.
+    -- Extra islands still draw on the painted sea.
+    local parchment = Tiles.GetSeaStyle and Tiles.GetSeaStyle() == "parchment"
     state.layer:Show()
     local shown = 0
     for _, item in ipairs(list) do
@@ -154,11 +130,6 @@ function SeaDecor.Refresh()
             local tex = Pin(shown)
             local w = item.w
             local h = item.h
-            -- Keep decorations readable when the canvas is the smaller Outland art.
-            if not painted then
-                w = math_floor(w * 0.85 + 0.5)
-                h = math_floor(h * 0.85 + 0.5)
-            end
             tex:SetTexture(SEA .. item.tex .. ".tga", "CLAMP", "CLAMP", "LINEAR")
             tex:SetSize(math_max(8, w), math_max(8, h))
             tex:ClearAllPoints()

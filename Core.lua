@@ -1478,10 +1478,14 @@ local function ApplyCamera(light)
     canvas:ClearAllPoints()
     canvas:SetPoint("TOPLEFT", UI.viewport, "TOPLEFT", cam.panX / cam.scale, -cam.panY / cam.scale)
     if UI.zoomText then
-        local bw, bh = Tiles.GetDimensions()
-        local base = math_min(vw / math_max(1, bw), vh / math_max(1, bh))
-        local rel = cam.scale / math_max(0.01, base)
-        UI.zoomText:SetText(string_format("%.1fx", rel))
+        local showZoom = not ns.db or ns.db.showZoom ~= false
+        UI.zoomText:SetShown(showZoom)
+        if showZoom then
+            local bw, bh = Tiles.GetDimensions()
+            local base = math_min(vw / math_max(1, bw), vh / math_max(1, bh))
+            local rel = cam.scale / math_max(0.01, base)
+            UI.zoomText:SetText(string_format("%.1fx", rel))
+        end
     end
     if light then
         return
@@ -1769,7 +1773,12 @@ local function LightRefitView()
 end
 
 function UI.FollowPlayer()
-    local cx, cy = Tiles.UnitCanvasPos("player")
+    UI.FollowUnit(State.followUnit or "player")
+end
+
+function UI.FollowUnit(unit)
+    unit = unit or "player"
+    local cx, cy = Tiles.UnitCanvasPos(unit)
     if not (cx and cy and UI.viewport) then
         return
     end
@@ -2361,7 +2370,8 @@ function UI.CreateWindow()
             return
         end
         local mx, my = ViewportCursorLocal()
-        local mult = (delta > 0) and (CONST.ZOOM_STEP ^ delta) or (1 / (CONST.ZOOM_STEP ^ (-delta)))
+        local step = (ns.db and ns.db.zoomStep) or CONST.ZOOM_STEP
+        local mult = (delta > 0) and (step ^ delta) or (1 / (step ^ (-delta)))
         ZoomAtCursor(mult, mx, my)
     end)
 
@@ -2381,6 +2391,7 @@ function UI.CreateWindow()
         local cam = State.cam
         cam.dragging = true
         cam.dragMoved = false
+        State.followUnit = nil
         cam.dragStartX = cx and (cx / es) or 0
         cam.dragStartY = cy and (cy / es) or 0
         cam.dragPanX = cam.panX
@@ -2623,6 +2634,12 @@ function ns.OpenMap(continentID, isPreview)
                 break
             end
         end
+    elseif db.openOnPlayer then
+        State.followUnit = "player"
+        UI.FollowPlayer()
+    end
+    if db.followPlayer then
+        State.followUnit = State.followUnit or "player"
     end
     UI.UpdateFooter(nil)
 end

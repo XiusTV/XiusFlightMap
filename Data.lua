@@ -50,6 +50,11 @@ Data.DEFAULTS = {
     playerArrowScale = 1.0,
     showCoords = true,
     followPlayer = false,
+    followOnClick = true,
+    openOnPlayer = false,
+    showPlaceNames = true,
+    showZoom = true,
+    zoomStep = 1.25,
     combatOpacity = 1.0,
     showGuidePanel = true,
     guideTab = "quests",
@@ -124,6 +129,10 @@ function ns.InitDB()
     if combat < 0.3 then combat = 0.3 end
     if combat > 1 then combat = 1 end
     db.combatOpacity = combat
+    local zoomStep = tonumber(db.zoomStep) or 1.25
+    if zoomStep < 1.1 then zoomStep = 1.1 end
+    if zoomStep > 1.6 then zoomStep = 1.6 end
+    db.zoomStep = zoomStep
     if db.seaStyle ~= "painted" then
         db.seaStyle = "parchment"
     end

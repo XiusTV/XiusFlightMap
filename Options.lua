@@ -205,7 +205,25 @@ function Options.Toggle()
             DB().playerArrowScale = v
         end)
         check("Coordinates", function() return DB().showCoords ~= false end, function(v) DB().showCoords = v end)
-        check("Follow player", function() return DB().followPlayer == true end, function(v) DB().followPlayer = v end)
+        check("Follow player", function() return DB().followPlayer == true end, function(v)
+            DB().followPlayer = v
+            if ns.State then
+                ns.State.followUnit = v and "player" or nil
+            end
+        end)
+        check("Click the arrow or a group member to follow", function() return DB().followOnClick ~= false end, function(v) DB().followOnClick = v end)
+        check("Open centered on you", function() return DB().openOnPlayer == true end, function(v) DB().openOnPlayer = v end)
+        check("Place names", function() return DB().showPlaceNames ~= false end, function(v) DB().showPlaceNames = v end)
+        check("Zoom readout", function() return DB().showZoom ~= false end, function(v) DB().showZoom = v end)
+        choice("Wheel zoom step", {
+            { value = 1.15, text = "Small", w = 60 },
+            { value = 1.25, text = "Normal", w = 64 },
+            { value = 1.4, text = "Large", w = 60 },
+        }, function()
+            return DB().zoomStep or 1.25
+        end, function(v)
+            DB().zoomStep = v
+        end)
         check("Zoom to current flight master on open", function() return DB().centerOnCurrent == true end, function(v) DB().centerOnCurrent = v end)
         choice("Opacity in combat", {
             { value = 1, text = "100%", w = 52 },

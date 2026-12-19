@@ -11,7 +11,7 @@
 - **Boats, Zeppelins & Deeprun Tram Overlay:** Toggleable open-ocean boat corridors, sky zeppelin paths, and tram connections with hub tooltips showing all linked destinations.
 - **Quest & Node Search Integration:** Search any flight master by name or zone and optionally overlay active quest markers directly on the flight map.
 - **Parchment Sea:** Optional parchment ocean with original islands, islets, and sea marks. Painted ocean remains available in settings.
-- **Quests, Shops & Trainers:** A side list of quests already in your log, plus merchants and trainers you visit. Trainer groups start collapsed. The list hides with the arrow on its edge.
+- **Quests, Shops & Trainers:** A side list of quests already in your log, plus merchants and trainers you visit. The game client does not publish a full merchant or trainer list, so those tabs fill in after you visit. Trainer groups start collapsed. The list hides with the arrow on its edge.
 - **Show on the Map:** Toggle quests, dungeon entrances, gathering spots, learned NPCs, city maps, group members, and the other faction's cities.
 - **GPS:** Ctrl-click the map, or click a list entry, to set a destination. A simple arrow and a small distance popup point the way. `/xfm gps` clears it.
 - **Player Arrow Size:** Settings can enlarge the player arrow from 100% to 300%.
