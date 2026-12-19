@@ -2503,6 +2503,13 @@ function UI.CreateWindow()
     end)
 
     f:SetScript("OnHide", function()
+        if UI.searchBox and UI.searchBox.ClearFocus then
+            UI.searchBox:ClearFocus()
+        end
+        if UI.mapWatch then
+            UI.mapWatch:Hide()
+        end
+        UI.RestoreFlightMapLayer()
         StopGlide()
         State.cam.dragging = false
         viewport:SetScript("OnUpdate", nil)
@@ -2609,6 +2616,10 @@ function ns.OpenMap(continentID, isPreview)
     UI.ApplyTheme()
     UI.ApplyPreferredWindowSize()
     f:Show()
+    if UI.searchBox and UI.searchBox.ClearFocus then
+        UI.searchBox:ClearFocus()
+    end
+    UI.WatchWorldMapLayer()
     UI.RebuildPins()
     UI.ResetView(true, false)
 
@@ -2644,6 +2655,53 @@ function ns.OpenMap(continentID, isPreview)
     UI.UpdateFooter(nil)
 end
 
+function UI.RestoreFlightMapLayer()
+    local f = UI.frame
+    if not f then
+        return
+    end
+    f:SetFrameStrata("HIGH")
+    f:SetFrameLevel(40)
+end
+
+function UI.SyncWorldMapLayer()
+    local f = UI.frame
+    if not (f and f:IsShown()) then
+        return
+    end
+    local worldMap = _G.WorldMapFrame
+    local worldShown = false
+    if worldMap and type(worldMap.IsShown) == "function" then
+        local ok, shown = pcall(worldMap.IsShown, worldMap)
+        worldShown = ok and shown and true or false
+    end
+    -- The default world map is MEDIUM. This window is HIGH, so an open flight
+    -- map would cover the map M just opened. Drop under it while it is shown.
+    if worldShown then
+        f:SetFrameStrata("LOW")
+        f:SetFrameLevel(1)
+    else
+        UI.RestoreFlightMapLayer()
+    end
+end
+
+function UI.WatchWorldMapLayer()
+    if not UI.mapWatch then
+        local watch = CreateFrame("Frame")
+        watch:Hide()
+        watch:SetScript("OnUpdate", function()
+            UI.SyncWorldMapLayer()
+        end)
+        UI.mapWatch = watch
+    end
+    UI.SyncWorldMapLayer()
+    UI.mapWatch:Show()
+end
+
+local function FlightMapShown()
+    return UI.frame and UI.frame:IsShown()
+end
+
 local guideEvents = CreateFrame("Frame")
 guideEvents:RegisterEvent("MERCHANT_SHOW")
 guideEvents:RegisterEvent("TRAINER_SHOW")
@@ -2652,32 +2710,38 @@ guideEvents:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
 guideEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
 guideEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
 guideEvents:SetScript("OnEvent", function(_, event, unit, _, spellID)
-    if event == "MERCHANT_SHOW" and Services then
-        Services.OnMerchant()
-        if Guide then Guide.Refresh() end
-    elseif event == "TRAINER_SHOW" and Services then
-        Services.OnTrainer()
-        if Guide then Guide.Refresh() end
-    elseif event == "QUEST_LOG_UPDATE" then
-        if Quests then Quests.Scan() end
-        if Guide then Guide.Refresh() end
-    elseif event == "UNIT_SPELLCAST_SUCCEEDED" and unit == "player" and Services then
-        local name
-        if type(GetSpellInfo) == "function" then
-            name = GetSpellInfo(spellID)
-        end
-        Services.OnGather(name)
-    elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
-        local f = UI.frame
-        local db = ns.db
-        if f and f:IsShown() and db then
-            if event == "PLAYER_REGEN_DISABLED" and (db.combatOpacity or 1) < 1 then
-                f:SetAlpha(db.combatOpacity)
-            else
-                f:SetAlpha(1)
+    -- Opening the world map with M refreshes the quest log. Keep that path
+    -- free of flight-map work, and never let a scan error escape this handler.
+    pcall(function()
+        if event == "MERCHANT_SHOW" and Services then
+            Services.OnMerchant()
+            if Guide and FlightMapShown() then Guide.Refresh() end
+        elseif event == "TRAINER_SHOW" and Services then
+            Services.OnTrainer()
+            if Guide and FlightMapShown() then Guide.Refresh() end
+        elseif event == "QUEST_LOG_UPDATE" then
+            if FlightMapShown() then
+                if Quests then Quests.Scan() end
+                if Guide then Guide.Refresh() end
+            end
+        elseif event == "UNIT_SPELLCAST_SUCCEEDED" and unit == "player" and Services then
+            local name
+            if type(GetSpellInfo) == "function" then
+                name = GetSpellInfo(spellID)
+            end
+            Services.OnGather(name)
+        elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+            local f = UI.frame
+            local db = ns.db
+            if f and f:IsShown() and db then
+                if event == "PLAYER_REGEN_DISABLED" and (db.combatOpacity or 1) < 1 then
+                    f:SetAlpha(db.combatOpacity)
+                else
+                    f:SetAlpha(1)
+                end
             end
         end
-    end
+    end)
 end)
 
 local eventFrame = CreateFrame("Frame")

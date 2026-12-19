@@ -74,13 +74,13 @@ local function BuildLogMapState()
         count = okN and Safe.Number(count, 0) or 0
         for idx = 1, count do
             local okI, info = pcall(C_QuestLog.GetInfo, idx)
-            if okI and type(info) == "table" and not Safe.IsSecret(info) and not info.isHeader then
+            if okI and type(info) == "table" and not Safe.IsSecret(info) and not Safe.Flag(info.isHeader) then
                 local qid = Safe.Number(info.questID)
                 if qid then
                     local isComp = false
                     if C_QuestLog.IsComplete then
                         local okC, cVal = pcall(C_QuestLog.IsComplete, qid)
-                        if okC and not Safe.IsSecret(cVal) and cVal then
+                        if okC and Safe.Flag(cVal) then
                             isComp = true
                         end
                     end
@@ -120,7 +120,10 @@ local function ScanFromNativeLog()
                                     local px = Safe.Number(poi.x)
                                     local py = Safe.Number(poi.y)
                                     if px and py then
-                                        local cx, cy = Tiles.ZonePosToCanvas(zoneID, px, py)
+                                        local okZ, cx, cy = pcall(Tiles.ZonePosToCanvas, zoneID, px, py)
+                                        if not okZ then
+                                            cx, cy = nil, nil
+                                        end
                                         if cx and cy then
                                             local rec = logInfo[qid]
                                             local isComp = rec and rec.isComplete or false
@@ -183,7 +186,7 @@ function Quests.GetLog()
     for idx = 1, count do
         local okI, info = pcall(C_QuestLog.GetInfo, idx)
         if okI and type(info) == "table" and not Safe.IsSecret(info) then
-            if info.isHeader then
+            if Safe.Flag(info.isHeader) then
                 zone = Safe.String(info.title, "") or ""
             else
                 local qid = Safe.Number(info.questID)
@@ -191,7 +194,7 @@ function Quests.GetLog()
                     local complete = false
                     if C_QuestLog.IsComplete then
                         local okC, cVal = pcall(C_QuestLog.IsComplete, qid)
-                        complete = okC and cVal and not Safe.IsSecret(cVal) and true or false
+                        complete = okC and Safe.Flag(cVal)
                     end
                     out[#out + 1] = {
                         questID = qid,

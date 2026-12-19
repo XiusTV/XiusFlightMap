@@ -613,8 +613,7 @@ function TileEngine.ProjectTaxiNodeToCanvas(u, v, continentMapID, canvasMapID)
         local ok, c, p = pcall(C_Map.GetWorldPosFromMapPos, srcID, CreateVector2D(u, v))
         c = ok and Safe.Number(c) or nil
         if c and p and not Safe.IsSecret(p) and Data.WORLD.maps[c] then
-            local wx, wy = p:GetXY()
-            wx, wy = Safe.Number(wx), Safe.Number(wy)
+            local wx, wy = Safe.XY(p)
             if wx and wy then
                 return TileEngine.WorldToCanvas(c, -wy, -wx)
             end
@@ -668,8 +667,7 @@ function TileEngine.ZonePosToCanvas(zoneMapID, zx, zy)
             local ok, c, p = pcall(C_Map.GetWorldPosFromMapPos, zoneMapID, CreateVector2D(zx, zy))
             c = ok and Safe.Number(c) or nil
             if c and p and not Safe.IsSecret(p) and Data.WORLD.maps[c] then
-                local wx, wy = p:GetXY()
-                wx, wy = Safe.Number(wx), Safe.Number(wy)
+                local wx, wy = Safe.XY(p)
                 if wx and wy then
                     return TileEngine.WorldToCanvas(c, -wy, -wx)
                 end
@@ -700,9 +698,8 @@ function TileEngine.ZonePosToCanvas(zoneMapID, zx, zy)
         c = okW and Safe.Number(c) or nil
         if c and wPos and not Safe.IsSecret(wPos) then
             local okM, _, mPos = pcall(C_Map.GetMapPosFromWorldPos, c, wPos, state.displayMapID)
-            if okM and mPos and not Safe.IsSecret(mPos) and mPos.GetXY then
-                local rx, ry = mPos:GetXY()
-                rx, ry = Safe.Number(rx), Safe.Number(ry)
+            if okM and mPos and not Safe.IsSecret(mPos) then
+                local rx, ry = Safe.XY(mPos)
                 if rx and ry then
                     return rx * state.baseW, ry * state.baseH, rx, ry
                 end

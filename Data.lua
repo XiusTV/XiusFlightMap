@@ -232,6 +232,33 @@ function Safe.Number(v, fallback)
     return fallback
 end
 
+function Safe.Flag(v)
+    if v == nil or Safe.IsSecret(v) then
+        return false
+    end
+    local ok, flagged = pcall(function()
+        return v and true or false
+    end)
+    return ok and flagged or false
+end
+
+function Safe.XY(pos)
+    if pos == nil or Safe.IsSecret(pos) then
+        return nil, nil
+    end
+    local okGet, getter = pcall(function()
+        return pos.GetXY
+    end)
+    if not okGet or type(getter) ~= "function" then
+        return nil, nil
+    end
+    local ok, x, y = pcall(getter, pos)
+    if not ok then
+        return nil, nil
+    end
+    return Safe.Number(x), Safe.Number(y)
+end
+
 function Safe.String(v, fallback)
     local svc = SecretSvc()
     if svc and svc.SafeString then
@@ -408,10 +435,8 @@ function Data.GetContinentRect(uiMapID)
         local ok1, c1, p1 = pcall(C_Map.GetWorldPosFromMapPos, uiMapID, CreateVector2D(1, 1))
         if ok0 and ok1 and not Safe.IsSecret(c0) and not Safe.IsSecret(p0) and not Safe.IsSecret(p1)
             and c0 == base.map and p0 and p1 then
-            local x0, y0 = p0:GetXY()
-            local x1, y1 = p1:GetXY()
-            x0, y0 = Safe.Number(x0), Safe.Number(y0)
-            x1, y1 = Safe.Number(x1), Safe.Number(y1)
+            local x0, y0 = Safe.XY(p0)
+            local x1, y1 = Safe.XY(p1)
             if x0 and y0 and x1 and y1 and (-y1 > -y0) and (-x1 > -x0) then
                 rect.u0, rect.v0 = -y0, -x0
                 rect.u1, rect.v1 = -y1, -x1

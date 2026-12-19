@@ -38,12 +38,10 @@ local function WorldOf(mapID, x, y)
     end
     local ok, continent, pos = pcall(C_Map.GetWorldPosFromMapPos, mapID, CreateVector2D(x, y))
     continent = ok and Safe.Number(continent) or nil
-    if not (continent and pos and not Safe.IsSecret(pos) and pos.GetXY) then
+    if not (continent and pos and not Safe.IsSecret(pos)) then
         return nil
     end
-    local okXY, wx, wy = pcall(pos.GetXY, pos)
-    wx = okXY and Safe.Number(wx) or nil
-    wy = okXY and Safe.Number(wy) or nil
+    local wx, wy = Safe.XY(pos)
     if not (wx and wy) then
         return nil
     end
@@ -65,10 +63,8 @@ local function PlayerWorld()
         mapID = okM and Safe.Number(mapID) or nil
         if mapID then
             local okP, pos = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
-            if okP and pos and pos.GetXY then
-                local okXY, x, y = pcall(pos.GetXY, pos)
-                x = okXY and Safe.Number(x) or nil
-                y = okXY and Safe.Number(y) or nil
+            if okP and pos then
+                local x, y = Safe.XY(pos)
                 if x and y then
                     return WorldOf(mapID, x, y)
                 end
@@ -337,8 +333,13 @@ end
 
 function GPS.Restore()
     local saved = DB().gpsWaypoint
-    if type(saved) == "table" and saved.mapID and saved.x and saved.y then
-        GPS.SetWaypoint(saved.mapID, saved.x, saved.y, saved.title)
+    if type(saved) == "table" then
+        local mapID = Safe.Number(saved.mapID)
+        local x = Safe.Number(saved.x)
+        local y = Safe.Number(saved.y)
+        if mapID and x and y then
+            GPS.SetWaypoint(mapID, x, y, Safe.String(saved.title, "Destination"))
+        end
     end
 end
 
