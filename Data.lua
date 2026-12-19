@@ -44,6 +44,36 @@ Data.DEFAULTS = {
     flightTimes = {},
     flightTimerPos = nil,
     activeFlight = nil,
+    seaStyle = "parchment",
+    showSeaDecor = true,
+    showPlayerArrow = true,
+    playerArrowScale = 1.0,
+    showCoords = true,
+    followPlayer = false,
+    combatOpacity = 1.0,
+    showGuidePanel = true,
+    guideTab = "quests",
+    questsThisZoneOnly = false,
+    showBosses = true,
+    showGathering = true,
+    showNPCs = true,
+    showInteriors = true,
+    showGroup = true,
+    showOtherFaction = false,
+    gpsEnabled = true,
+    gpsArrow = true,
+    gpsArrowScale = 1.0,
+    gpsPopup = true,
+    gpsAutoClear = true,
+    gpsArriveYards = 12,
+    gpsRouteLine = true,
+    gpsLockArrow = false,
+    services = {},
+    gathering = {},
+    trainerOpen = {},
+    gpsArrowPos = nil,
+    gpsPopupPos = nil,
+    gpsWaypoint = nil,
 }
 
 function ns.InitDB()
@@ -62,6 +92,26 @@ function ns.InitDB()
     end
     if type(db.flightTimes) ~= "table" then
         db.flightTimes = {}
+    end
+    if type(db.services) ~= "table" then
+        db.services = {}
+    end
+    if type(db.gathering) ~= "table" then
+        db.gathering = {}
+    end
+    if type(db.trainerOpen) ~= "table" then
+        db.trainerOpen = {}
+    end
+    local arrowScale = tonumber(db.playerArrowScale) or 1
+    if arrowScale < 1 then arrowScale = 1 end
+    if arrowScale > 3 then arrowScale = 3 end
+    db.playerArrowScale = arrowScale
+    local gpsScale = tonumber(db.gpsArrowScale) or 1
+    if gpsScale < 0.6 then gpsScale = 0.6 end
+    if gpsScale > 2 then gpsScale = 2 end
+    db.gpsArrowScale = gpsScale
+    if db.seaStyle ~= "painted" then
+        db.seaStyle = "parchment"
     end
     -- Force continent framing (v2): earlier default still looked like the world map.
     if not db._continentFrameV2 then

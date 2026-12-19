@@ -37,6 +37,11 @@ local Transit = ns.Transit
 local Quests = ns.Quests
 local FlightTimes = ns.FlightTimes
 local RouteCurves = ns.RouteCurves
+local SeaDecor = ns.SeaDecor
+local Overlays = ns.Overlays
+local Guide = ns.Guide
+local GPS = ns.GPS
+local Services = ns.Services
 local UI = ns.UI
 local State = ns.State
 
@@ -1490,6 +1495,12 @@ local function ApplyCamera(light)
     if Quests then
         Quests.Refresh(cam, vw, vh)
     end
+    if SeaDecor then
+        SeaDecor.Refresh()
+    end
+    if Overlays then
+        Overlays.Refresh(cam, vw, vh)
+    end
 end
 
 local function StopGlide()
@@ -1755,6 +1766,22 @@ local function LightRefitView()
     cam.panX, cam.targetPanX = panX, panX
     cam.panY, cam.targetPanY = panY, panY
     ApplyCamera(true)
+end
+
+function UI.FollowPlayer()
+    local cx, cy = Tiles.UnitCanvasPos("player")
+    if not (cx and cy and UI.viewport) then
+        return
+    end
+    local vw, vh = ViewportSize()
+    local cam = State.cam
+    local panX, panY = ClampCamera(vw * 0.5 - cx * cam.scale, vh * 0.5 - cy * cam.scale, cam.scale)
+    if math_abs(panX - cam.panX) < 0.6 and math_abs(panY - cam.panY) < 0.6 then
+        return
+    end
+    cam.panX, cam.targetPanX = panX, panX
+    cam.panY, cam.targetPanY = panY, panY
+    ApplyCamera()
 end
 
 function UI.CenterOnNode(node, zoomMult, instant)
@@ -2267,6 +2294,15 @@ function UI.CreateWindow()
     if Quests then
         Quests.Init(viewport)
     end
+    if SeaDecor then
+        SeaDecor.Init(viewport)
+    end
+    if Overlays then
+        Overlays.Init(viewport)
+    end
+    if Guide then
+        Guide.Init(f, viewport)
+    end
     local routeLayer = CreateFrame("Frame", nil, viewport)
     routeLayer:SetAllPoints(viewport)
     routeLayer:SetFrameLevel(viewport:GetFrameLevel() + 20)
@@ -2385,6 +2421,19 @@ function UI.CreateWindow()
         cam.dragging = false
         viewport:SetScript("OnUpdate", nil)
         if not wasDrag then
+            if IsControlKeyDown and IsControlKeyDown() and GPS then
+                local mx, my = ViewportCursorLocal()
+                if mx and my then
+                    local cx = (mx - cam.panX) / math_max(0.01, cam.scale)
+                    local cy = (my - cam.panY) / math_max(0.01, cam.scale)
+                    local mapID, wx, wy = Tiles.CanvasToWaypoint(cx, cy)
+                    if mapID then
+                        GPS.SetWaypoint(mapID, wx, wy, "Map pin")
+                        ns.Print("GPS set to the map pin. Right-click the arrow to clear.")
+                    end
+                end
+                return
+            end
             local now = GetTime()
             if (now - cam.lastClickAt) < 0.30 then
                 cam.lastClickAt = 0
@@ -2454,6 +2503,15 @@ function UI.CreateWindow()
         if Quests then
             Quests.Clear()
         end
+        if SeaDecor then
+            SeaDecor.Clear()
+        end
+        if Overlays then
+            Overlays.Clear()
+        end
+        if Guide then
+            Guide.HideMenu()
+        end
         Tiles.Clear()
         if State.takingOff then
             State.previewMode = false
@@ -2511,6 +2569,12 @@ function ns.OpenMap(continentID, isPreview)
     if Quests then
         Quests.Scan()
     end
+    if Overlays and Overlays.CloseDetail then
+        Overlays.CloseDetail()
+    end
+    if Guide then
+        Guide.OnMapShown()
+    end
 
     local contInfo = Data.CONTINENTS[continentID]
     local modeTag = isPreview and "  |cff8fe0ff(Preview)|r" or ""
@@ -2547,7 +2611,12 @@ function ns.OpenMap(continentID, isPreview)
         end)
     end
 
-    if db.centerOnCurrent then
+        if db.combatOpacity and db.combatOpacity < 1 and InCombatLockdown and InCombatLockdown() then
+            f:SetAlpha(db.combatOpacity)
+        else
+            f:SetAlpha(1)
+        end
+        if db.centerOnCurrent then
         for _, node in ipairs(State.nodes) do
             if node.kind == "CURRENT" then
                 UI.CenterOnNode(node, 2.2, true)
@@ -2557,6 +2626,42 @@ function ns.OpenMap(continentID, isPreview)
     end
     UI.UpdateFooter(nil)
 end
+
+local guideEvents = CreateFrame("Frame")
+guideEvents:RegisterEvent("MERCHANT_SHOW")
+guideEvents:RegisterEvent("TRAINER_SHOW")
+guideEvents:RegisterEvent("QUEST_LOG_UPDATE")
+guideEvents:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+guideEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
+guideEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
+guideEvents:SetScript("OnEvent", function(_, event, unit, _, spellID)
+    if event == "MERCHANT_SHOW" and Services then
+        Services.OnMerchant()
+        if Guide then Guide.Refresh() end
+    elseif event == "TRAINER_SHOW" and Services then
+        Services.OnTrainer()
+        if Guide then Guide.Refresh() end
+    elseif event == "QUEST_LOG_UPDATE" then
+        if Quests then Quests.Scan() end
+        if Guide then Guide.Refresh() end
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" and unit == "player" and Services then
+        local name
+        if type(GetSpellInfo) == "function" then
+            name = GetSpellInfo(spellID)
+        end
+        Services.OnGather(name)
+    elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+        local f = UI.frame
+        local db = ns.db
+        if f and f:IsShown() and db then
+            if event == "PLAYER_REGEN_DISABLED" and (db.combatOpacity or 1) < 1 then
+                f:SetAlpha(db.combatOpacity)
+            else
+                f:SetAlpha(1)
+            end
+        end
+    end
+end)
 
 local eventFrame = CreateFrame("Frame")
 eventFrame:RegisterEvent("ADDON_LOADED")
@@ -2583,6 +2688,9 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
     if event == "PLAYER_LOGIN" then
         if Tiles and Tiles.Preload then
             Tiles.Preload()
+        end
+        if GPS and GPS.Restore then
+            GPS.Restore()
         end
         eventFrame:UnregisterEvent("PLAYER_LOGIN")
         return
@@ -2672,6 +2780,25 @@ _G.SlashCmdList["XIUSFLIGHTMAP"] = function(msg)
         end
         UI.ApplyTheme()
         ns.Print("Quest markers " .. (db.showQuests and "shown." or "hidden."))
+        return
+    end
+    if msg == "options" or msg == "settings" then
+        if ns.Options then
+            ns.Options.Toggle()
+        end
+        return
+    end
+    if msg == "panel" then
+        if Guide then
+            Guide.TogglePanel()
+        end
+        return
+    end
+    if msg == "gps" or msg == "gps clear" then
+        if GPS then
+            GPS.Clear()
+            ns.Print("GPS cleared.")
+        end
         return
     end
     if msg == "reset" then
@@ -2807,6 +2934,12 @@ do
                 end, function(val)
                     GetDB().centerOnCurrent = val and true or false
                 end)
+
+                api:AddButtonGroup({
+                    { text = "Map settings", width = 120, onClick = function()
+                        if ns.Options then ns.Options.Toggle() end
+                    end },
+                })
 
                 api:AddButtonGroup({
                     { text = "Preview (EK)", width = 120, onClick = function() ns.OpenMap(1415, true) end },

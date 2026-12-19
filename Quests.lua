@@ -133,6 +133,9 @@ local function ScanFromNativeLog()
                                                 kind = isComp and "complete" or "incomplete",
                                                 prio = isComp and 3 or 2,
                                                 icon = isComp and ICON_COMPLETE or ICON_OBJECTIVE,
+                                                mapID = zoneID,
+                                                x = px,
+                                                y = py,
                                                 cx = cx,
                                                 cy = cy,
                                             }
@@ -151,12 +154,74 @@ local function ScanFromNativeLog()
     return out
 end
 
-function Quests.Scan()
-    local db = ns.db
-    if db and db.showQuests == false then
-        state.items = {}
-        return state.items
+local function ReadObjectives(questID)
+    local out = {}
+    if C_QuestLog and C_QuestLog.GetQuestObjectives then
+        local ok, list = pcall(C_QuestLog.GetQuestObjectives, questID)
+        if ok and type(list) == "table" and not Safe.IsSecret(list) then
+            for _, obj in ipairs(list) do
+                if type(obj) == "table" and not Safe.IsSecret(obj) then
+                    local text = Safe.String(obj.text)
+                    if text and text ~= "" then
+                        out[#out + 1] = text
+                    end
+                end
+            end
+        end
     end
+    return out
+end
+
+function Quests.GetLog()
+    local out = {}
+    if not (C_QuestLog and C_QuestLog.GetNumQuestLogEntries and C_QuestLog.GetInfo) then
+        return out
+    end
+    local okN, count = pcall(C_QuestLog.GetNumQuestLogEntries)
+    count = okN and Safe.Number(count, 0) or 0
+    local zone = ""
+    for idx = 1, count do
+        local okI, info = pcall(C_QuestLog.GetInfo, idx)
+        if okI and type(info) == "table" and not Safe.IsSecret(info) then
+            if info.isHeader then
+                zone = Safe.String(info.title, "") or ""
+            else
+                local qid = Safe.Number(info.questID)
+                if qid then
+                    local complete = false
+                    if C_QuestLog.IsComplete then
+                        local okC, cVal = pcall(C_QuestLog.IsComplete, qid)
+                        complete = okC and cVal and not Safe.IsSecret(cVal) and true or false
+                    end
+                    out[#out + 1] = {
+                        questID = qid,
+                        title = Safe.String(info.title, "Quest") or "Quest",
+                        level = Safe.Number(info.level),
+                        zone = zone,
+                        complete = complete,
+                        objectives = ReadObjectives(qid),
+                    }
+                end
+            end
+        end
+    end
+    return out
+end
+
+function Quests.FocusQuest(questID)
+    questID = Safe.Number(questID)
+    if not questID then
+        return
+    end
+    for _, item in ipairs(state.items) do
+        if item.questID == questID and item.mapID and item.x and item.y and ns.GPS then
+            ns.GPS.SetWaypoint(item.mapID, item.x, item.y, item.title)
+            return
+        end
+    end
+end
+
+function Quests.Scan()
     local items = ScanFromNativeLog()
     table_sort(items, function(a, b)
         return a.prio < b.prio

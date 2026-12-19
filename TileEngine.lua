@@ -29,6 +29,8 @@ local WORLD_BASE_H = 1000
 local CACHE_LIMIT = 360
 local MASK_ROOT = "Interface\\AddOns\\XiusFlightMap\\Textures\\Masks\\"
 local WG_BASE_TEX = Data.TILE_ROOT .. "WG\\5\\0_0.blp"
+local PARCHMENT_TEX = "Interface\\AddOns\\XiusFlightMap\\Textures\\Sea\\parchment.tga"
+local PARCHMENT_TILE = 256
 local LAND_DETAIL_MAX_TILES = 64
 local LAND_LOD2_SCALE = 2.2
 local LAND_LOD1_SCALE = 4.5
@@ -65,6 +67,9 @@ local state = {
     landActive = 0,
     landBounds = {},
     preloadDone = false,
+    parchmentLayer = nil,
+    parchmentTiles = {},
+    seaStyle = "parchment",
     rect = nil,
     contLayer = nil,
     baseW = WORLD_BASE_W,
@@ -121,6 +126,12 @@ function TileEngine.Init(viewport)
     wgBaseTex:SetTexCoord(0, 384 / 512, 0, 256 / 512)
     wgBaseTex:Show()
     state.wgBaseTex = wgBaseTex
+
+    local parchmentLayer = CreateFrame("Frame", nil, canvas)
+    parchmentLayer:SetAllPoints(canvas)
+    parchmentLayer:SetFrameLevel(canvas:GetFrameLevel() + 1)
+    parchmentLayer:Hide()
+    state.parchmentLayer = parchmentLayer
 
     local cont = CreateFrame("Frame", nil, canvas)
     cont:SetAllPoints(canvas)
@@ -198,9 +209,11 @@ end
 function TileEngine.GetTileCount()
     local n = 0
     if state.usePainted then
-        for _, tex in pairs(state.cache) do
-            if tex:IsShown() then
-                n = n + 1
+        if state.seaStyle ~= "parchment" then
+            for _, tex in pairs(state.cache) do
+                if tex:IsShown() then
+                    n = n + 1
+                end
             end
         end
         if state.useUnifiedWorld then
@@ -473,6 +486,7 @@ function TileEngine.SetMap(uiMapID, viewMode)
     if contBase and contBase.notOnAzeroth then
         state.displayMapID = uiMapID
         SetupNativeOutland(uiMapID)
+        TileEngine.ApplySeaStyle()
         return true
     end
 
@@ -523,6 +537,7 @@ function TileEngine.SetMap(uiMapID, viewMode)
         }
     end
     state.placements = placements
+    TileEngine.ApplySeaStyle()
     return true
 end
 
@@ -860,12 +875,15 @@ function TileEngine.UpdateVisibleTiles(viewW, viewH, panX, panY, scale)
         UpdateLandTiles(vx0, vy0, vx1, vy1, scale)
     end
 
-    for _, p in ipairs(state.placements) do
-        local best, coarsest = PickLOD(p.def, p, scale)
-        if coarsest ~= best then
-            DrawPlacementTiles(p, coarsest, -2, vx0, vy0, vx1, vy1, now)
+    local hideOceanArt = state.usePainted and state.seaStyle == "parchment"
+    if not hideOceanArt then
+        for _, p in ipairs(state.placements) do
+            local best, coarsest = PickLOD(p.def, p, scale)
+            if coarsest ~= best then
+                DrawPlacementTiles(p, coarsest, -2, vx0, vy0, vx1, vy1, now)
+            end
+            DrawPlacementTiles(p, best, 0, vx0, vy0, vx1, vy1, now)
         end
-        DrawPlacementTiles(p, best, 0, vx0, vy0, vx1, vy1, now)
     end
 
     for _, tex in pairs(state.cache) do
@@ -874,6 +892,152 @@ function TileEngine.UpdateVisibleTiles(viewW, viewH, panX, panY, scale)
         end
     end
     EvictOldTiles()
+end
+
+local function EnsureParchmentTiles()
+    local layer = state.parchmentLayer
+    if not layer then
+        return
+    end
+    local cols = math_ceil(state.baseW / PARCHMENT_TILE)
+    local rows = math_ceil(state.baseH / PARCHMENT_TILE)
+    local n = 0
+    for row = 0, rows - 1 do
+        for col = 0, cols - 1 do
+            n = n + 1
+            local tex = state.parchmentTiles[n]
+            if not tex then
+                tex = layer:CreateTexture(nil, "ARTWORK", nil, -3)
+                state.parchmentTiles[n] = tex
+            end
+            local x = col * PARCHMENT_TILE
+            local y = row * PARCHMENT_TILE
+            local w = math_min(PARCHMENT_TILE, state.baseW - x)
+            local h = math_min(PARCHMENT_TILE, state.baseH - y)
+            tex:ClearAllPoints()
+            tex:SetPoint("TOPLEFT", layer, "TOPLEFT", x, -y)
+            tex:SetSize(w, h)
+            tex:SetTexture(PARCHMENT_TEX, "REPEAT", "REPEAT", "LINEAR")
+            tex:SetTexCoord(0, w / PARCHMENT_TILE, 0, h / PARCHMENT_TILE)
+            tex:Show()
+        end
+    end
+    for i = n + 1, #state.parchmentTiles do
+        state.parchmentTiles[i]:Hide()
+    end
+end
+
+function TileEngine.ApplySeaStyle()
+    local db = ns.db
+    local style = (db and db.seaStyle == "painted") and "painted" or "parchment"
+    state.seaStyle = style
+    if not state.usePainted then
+        if state.parchmentLayer then
+            state.parchmentLayer:Hide()
+        end
+        if state.wgBaseTex then
+            state.wgBaseTex:Hide()
+        end
+        return
+    end
+    if style == "parchment" then
+        if state.layers.world then
+            state.layers.world:Hide()
+        end
+        if state.wgBaseTex then
+            state.wgBaseTex:Hide()
+        end
+        if state.bgTex then
+            state.bgTex:SetColorTexture(0.72, 0.62, 0.42, 1)
+        end
+        EnsureParchmentTiles()
+        if state.parchmentLayer then
+            state.parchmentLayer:Show()
+        end
+    else
+        if state.parchmentLayer then
+            state.parchmentLayer:Hide()
+        end
+        if state.layers.world then
+            state.layers.world:Show()
+        end
+        if state.wgBaseTex then
+            state.wgBaseTex:Show()
+        end
+        if state.bgTex then
+            state.bgTex:SetColorTexture(0.05, 0.09, 0.13, 1)
+        end
+    end
+end
+
+function TileEngine.GetSeaStyle()
+    return state.seaStyle
+end
+
+-- Canvas pixel → map id + normalized position, for GPS pins and Ctrl-click.
+function TileEngine.CanvasToWaypoint(cx, cy)
+    cx = Safe.Number(cx)
+    cy = Safe.Number(cy)
+    if not (cx and cy and state.baseW > 0 and state.baseH > 0) then
+        return nil
+    end
+    local nx = cx / state.baseW
+    local ny = cy / state.baseH
+    if nx < 0 or nx > 1 or ny < 0 or ny > 1 then
+        return nil
+    end
+    if not state.usePainted then
+        return state.displayMapID, nx, ny
+    end
+    return WORLD_MAP_ID, nx, ny
+end
+
+function TileEngine.UnitCanvasPos(unit)
+    unit = unit or "player"
+    if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then
+        return nil
+    end
+    local okM, mapID = pcall(C_Map.GetBestMapForUnit, unit)
+    mapID = okM and Safe.Number(mapID) or nil
+    if not mapID then
+        return nil
+    end
+    local okP, pos = pcall(C_Map.GetPlayerMapPosition, mapID, unit)
+    if not okP or not pos or Safe.IsSecret(pos) or not pos.GetXY then
+        return nil
+    end
+    local okXY, mx, my = pcall(pos.GetXY, pos)
+    mx = okXY and Safe.Number(mx) or nil
+    my = okXY and Safe.Number(my) or nil
+    if not (mx and my) or (mx == 0 and my == 0) then
+        return nil
+    end
+    local cx, cy = TileEngine.ZonePosToCanvas(mapID, mx, my)
+    if not cx then
+        return nil
+    end
+    local facing
+    if unit == "player" and type(GetPlayerFacing) == "function" then
+        local okF, f = pcall(GetPlayerFacing)
+        facing = okF and Safe.Number(f) or nil
+    end
+    return cx, cy, facing, mapID, mx, my
+end
+
+-- Show a city or dungeon map with the client's own art, then return with SetMap.
+function TileEngine.ShowNativeMap(mapID)
+    mapID = Safe.Number(mapID)
+    if not mapID then
+        return false
+    end
+    state.continentID = state.continentID or mapID
+    state.viewMode = "continent"
+    state.displayMapID = mapID
+    state.rect = Data.GetContinentRect(state.continentID) or state.rect
+    ParkAllTiles()
+    SetupNativeOutland(mapID)
+    TileEngine.ApplySeaStyle()
+    return true
 end
 
 function TileEngine.Clear()
