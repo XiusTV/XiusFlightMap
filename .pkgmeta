@@ -1,4 +1,4 @@
-package-as: XiusFlightMap
+package-as: XiusMaps
 
 required-dependencies:
   - xius-core

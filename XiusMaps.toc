@@ -1,0 +1,46 @@
+## Interface: 120100, 16001
+## Title: |cffFFD100Xius|r Maps
+## Notes: Unified Azeroth world map, dungeon maps & routing, and flight master map. /xmaps
+## Author: Xius
+## Version: 1.0.0
+## IconTexture: Interface\Icons\INV_Misc_Map_01
+## Group: XiusCore
+## X-Part-Of: XiusCore
+## Dependencies: XiusCore
+## SavedVariables: XiusMapsDB
+
+Core.lua
+LandTiles.lua
+WorldMap\Geometry.lua
+WorldMap\CaveData.lua
+WorldMap\InteriorData.lua
+WorldMap\FogData.lua
+WorldMap\WorldCanvas.lua
+WorldMap\WorldZoom.lua
+WorldMap\WorldPins.lua
+WorldMap\WorldSearch.lua
+WorldMap\WorldQuestPane.lua
+WorldMap\WorldOverlays.lua
+Dungeon\Data.lua
+Dungeon\Encounters.lua
+Dungeon\FloorArtData.lua
+Dungeon\FanArtData.lua
+Dungeon\ParchmentRoutes.lua
+Dungeon\EntranceData.lua
+Dungeon\DungeonUI.lua
+Flight\TileEngine.lua
+Flight\FlightPaths.lua
+Flight\RouteCurves.lua
+Flight\Transit.lua
+Flight\Quests.lua
+Flight\SeaDecor.lua
+Flight\ServiceCatalog.lua
+Flight\Services.lua
+Flight\GPS.lua
+Flight\Overlays.lua
+Flight\GuidePanel.lua
+Flight\MapSettings.lua
+Flight\FlightExtras.lua
+Flight\FlightTimes.lua
+Flight\FlightUI.lua
+Options.lua

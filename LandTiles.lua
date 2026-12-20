@@ -1,12 +1,12 @@
 --[[
-    Xius Flight Map — Bundled Continent Land Tile Manifest
+    Xius Maps — Bundled Continent Land Tile Manifest
     Sparse index tables keyed by (row * cols + col) matching {row}_{col}.blp.
 ]]
 
 local _, ns = ...
 local Data = ns.Data
 
-Data.LAND_TILE_ROOT = "Interface\\AddOns\\XiusFlightMap\\Textures\\Land\\"
+Data.LAND_TILE_ROOT = "Interface\\AddOns\\XiusMaps\\Textures\\Land\\"
 
 Data.LAND_CANVASES = {
     [0] = {
