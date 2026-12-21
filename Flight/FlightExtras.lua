@@ -90,6 +90,7 @@ local function CollectUndiscovered()
     local playerFaction = Safe.String(UnitFactionGroup and UnitFactionGroup("player"), "Alliance")
     local answered = false
     local seen = {}
+    local FP = ns.FlightPaths
     for i = 1, #maps do
         local mapID = maps[i]
         local ok, nodes = pcall(C_TaxiMap.GetTaxiNodesForMap, mapID)
@@ -100,7 +101,7 @@ local function CollectUndiscovered()
                     local name = Safe.String(node.name, "Flight Point")
                     local key = NormName(name)
                     local mx, my = TaxiXY(node)
-                    if key and mx and my and not seen[key] then
+                    if key and mx and my and not seen[key] and (not (FP and FP.IsValidNode) or FP.IsValidNode(name, mapID, playerFaction)) then
                         seen[key] = true
                         out[#out + 1] = { name = name, mapID = mapID, mx = mx, my = my }
                     end

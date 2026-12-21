@@ -378,6 +378,7 @@ FP.paths = {
 
 FP.byName = {}
 FP.edgeByName = {}
+FP.liveSeen = {}
 
 local function Norm(name)
 	if type(name) ~= "string" then
@@ -460,6 +461,83 @@ function FP.ContinentMap(name)
 	local id = FP.byName[Norm(name) or ""] or FP.byName[Short(name) or ""]
 	local n = id and FP.nodes[id]
 	return n and n[2] or nil
+end
+
+local function StripLeadingThe(s)
+	if type(s) ~= "string" then
+		return nil
+	end
+	return (s:gsub("^the%s+", ""))
+end
+
+function FP.MarkLiveNode(name)
+	local full = Norm(name)
+	local short = Short(name)
+	if full then
+		FP.liveSeen[full] = true
+	end
+	if short then
+		FP.liveSeen[short] = true
+		local stripped = StripLeadingThe(short)
+		if stripped and stripped ~= "" then
+			FP.liveSeen[stripped] = true
+		end
+	end
+end
+
+-- On WoW: Forever, C_TaxiMap.GetTaxiNodesForMap returns post-Classic/Retail DB2
+-- nodes (e.g. Northpass Tower, Plaguewood Tower, Eastwall Tower, Crown Guard Tower)
+-- that do not exist on Forever. Filter against the curated Forever FP.nodes table
+-- plus any nodes observed live from a flight master via NumTaxiNodes().
+function FP.IsValidNode(name, contMapID, playerFaction)
+	local core = _G.XiusCore or _G.XiusUI
+	if not (core and type(core.IsForeverClient) == "function" and core:IsForeverClient()) then
+		return true
+	end
+	local full = Norm(name)
+	local short = Short(name)
+	local shortNoThe = StripLeadingThe(short)
+	if not full then
+		return false
+	end
+	if FP.liveSeen[full] or (short and FP.liveSeen[short]) or (shortNoThe and FP.liveSeen[shortNoThe]) then
+		return true
+	end
+	local expectedMapIdx
+	if contMapID == 1415 then
+		expectedMapIdx = 0
+	elseif contMapID == 1414 then
+		expectedMapIdx = 1
+	end
+	local factionBit
+	if playerFaction == "Alliance" then
+		factionBit = 1
+	elseif playerFaction == "Horde" then
+		factionBit = 2
+	end
+	local playerClass
+	if type(UnitClass) == "function" then
+		local okC, _, classFile = pcall(UnitClass, "player")
+		if okC and type(classFile) == "string" then
+			playerClass = classFile
+		end
+	end
+	for _, rec in pairs(FP.nodes) do
+		if (expectedMapIdx == nil and rec[2] ~= 30) or rec[2] == expectedMapIdx then
+			local recFull = Norm(rec[1])
+			local recShort = Short(rec[1])
+			local recNoThe = StripLeadingThe(recShort)
+			if recFull == full or (short and recShort == short) or (shortNoThe and recNoThe == shortNoThe) then
+				local bits = rec[5]
+				local factionOk = (not factionBit) or (not bits) or bits == 3 or bits == factionBit
+				local classOk = (not rec[6]) or (not playerClass) or rec[6] == playerClass
+				if factionOk and classOk then
+					return true
+				end
+			end
+		end
+	end
+	return false
 end
 
 FP.BuildIndex()

@@ -173,6 +173,9 @@ end
 
 local function SkinTooltip(f)
     if f.SetBackdrop then
+        if _G.XiusCore and _G.XiusCore.GuardBackdrop then
+            _G.XiusCore:GuardBackdrop(f)
+        end
         f:SetBackdrop({
             bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
@@ -546,11 +549,12 @@ local function CollectTaxiMap(mapID, faction, into)
     if not ok or type(nodes) ~= "table" or Safe.IsSecret(nodes) then
         return
     end
+    local FP = ns.FlightPaths
     for _, node in ipairs(nodes) do
         if type(node) == "table" and not Safe.IsSecret(node) and TaxiServes(node, faction) then
             local mx, my = TaxiXY(node)
             local name = Safe.String(node.name)
-            if mx and my and name and name ~= "" then
+            if mx and my and name and name ~= "" and (not (FP and FP.IsValidNode) or FP.IsValidNode(name, mapID, faction)) then
                 local continent, wx, wy = WorldOf(mapID, mx, my)
                 if continent and wx and wy then
                     into[#into + 1] = {

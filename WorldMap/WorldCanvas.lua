@@ -59,7 +59,8 @@ local ISLE_DEF = {
         [1] = { cols = 3, rows = 4, width = 1275, height = 1701, stride = 508, du = 0.000027964205816554807, dv = 0.00004194630872483221 },
     },
 }
-local DETAIL_CAP = 64
+local DETAIL_CAP = 80
+local SOFT_TILE_CACHE = 96
 local LOD_SUBLEVEL = { [3] = 0, [2] = 1, [1] = 2 }
 
 local provider
@@ -872,6 +873,7 @@ local function EnsureTile(self, mapIndex, lc, lvl, lod, col, row, idx, place, cw
         tex._lvl = lvl
         tex._col = col
         tex._row = row
+        tex._path = path
     end
 
     local mask = self.landMasks and self.landMasks[mapIndex]
@@ -903,7 +905,6 @@ local function EnsureTile(self, mapIndex, lc, lvl, lod, col, row, idx, place, cw
         tex._v0 = place.v0 + top * place.dv
         tex._u1 = place.u0 + (left + w) * place.du
         tex._v1 = place.v0 + (top + h) * place.dv
-        tex._path = path
         tex._tcR = w / tileSize
         tex._tcB = h / tileSize
     end
@@ -1009,6 +1010,16 @@ local function SeaHost(self)
     return self.host
 end
 
+-- The canvas tile background is twice the canvas size, so zooming out lets that
+-- brown tile snap in around the painted map. Hide it while the painted ocean is up.
+local function SetCanvasTileBackground(map, shown)
+    local canvas = map and map.GetCanvas and map:GetCanvas()
+    local bg = canvas and canvas.TiledBackground
+    if bg and bg.SetAlpha then
+        bg:SetAlpha(shown and 1 or 0)
+    end
+end
+
 local function LaySeaPicOnCanvas(self, cw, ch)
     local host = SeaHost(self)
     if self._seaPicHost == host and self._seaPicCW == cw and self._seaPicCH == ch and self.seaPic and self.seaPic:IsShown() then
@@ -1023,7 +1034,26 @@ local function LaySeaPicOnCanvas(self, cw, ch)
         end
         return
     end
-    CropSeaPic(self.seaPic, self.frame, l * cw, t * ch, r * cw, b * ch, cw, ch)
+    -- Place the full Azeroth ocean directly on the scroll-child frame (unclamped
+    -- to host 0..1) so ScrollContainer clips it seamlessly alongside both
+    -- continents at every zoom level and host map with zero lag or edge cuts.
+    local x0, y0, x1, y1 = l * cw, t * ch, r * cw, b * ch
+    self.seaPic:ClearAllPoints()
+    self.seaPic:SetPoint("TOPLEFT", self.frame, "TOPLEFT", x0, -y0)
+    self.seaPic:SetPoint("BOTTOMRIGHT", self.frame, "TOPLEFT", x1, -y1)
+    self.seaPic:SetTexCoord(0, SEA_U, 0, 1)
+    self.seaPic:Show()
+
+    if self.sea then
+        local worldW = x1 - x0
+        local worldH = y1 - y0
+        self.sea:ClearAllPoints()
+        self.sea:SetPoint("TOPLEFT", self.frame, "TOPLEFT", x0 - worldW, -(y0 - worldH))
+        self.sea:SetPoint("BOTTOMRIGHT", self.frame, "TOPLEFT", x1 + worldW, -(y1 + worldH))
+        self.sea:SetTexCoord(0, 18, 0, 12)
+        self.sea:Show()
+    end
+
     self._seaPicHost = host
     self._seaPicCW = cw
     self._seaPicCH = ch
@@ -1076,11 +1106,14 @@ local function UpdateViewportSea(self, cw, ch)
         -- Keep the last sea up instead of leaving the pane blank.
         if self.host and self.frame and self.frame:IsShown() then
             frame:Show()
+            SetCanvasTileBackground(map, false)
             return
         end
         frame:Hide()
+        SetCanvasTileBackground(map, true)
         return
     end
+    SetCanvasTileBackground(map, false)
     local vw = Safe.Width(container, 0)
     local vh = Safe.Height(container, 0)
     -- A resize can report a zero size for a frame. Keep the last sea up
@@ -1090,6 +1123,9 @@ local function UpdateViewportSea(self, cw, ch)
         return
     end
     frame:Show()
+    if self.viewSeaPic then
+        self.viewSeaPic:Hide()
+    end
     if self.viewSeaFill then
         local fillU = math_max(1, vw / 512)
         local fillV = math_max(1, vh / 512)
@@ -1099,39 +1135,45 @@ local function UpdateViewportSea(self, cw, ch)
             self._seaFillV = fillV
         end
     end
-    local x0, y0, x1, y1 = SeaRectOnViewport(self, cw, ch)
-    if not (x0 and y0 and x1 and y1) then
-        if self._seaCrop and self.viewSeaPic then
-            local crop = self._seaCrop
-            CropSeaPic(self.viewSeaPic, art, crop[1], crop[2], crop[3], crop[4], crop[5], crop[6])
-        end
-        return
-    end
-    local crop = self._seaCrop
-    if crop and crop[1] == x0 and crop[2] == y0 and crop[3] == x1 and crop[4] == y1 and crop[5] == vw and crop[6] == vh and self.viewSeaPic:IsShown() then
-        return
-    end
-    CropSeaPic(self.viewSeaPic, art, x0, y0, x1, y1, vw, vh)
-    self._seaCrop = { x0, y0, x1, y1, vw, vh }
 end
 
 local oceanWarm
 local function PreloadOcean()
-    if oceanWarm or not UIParent then
+    if not UIParent then
         return
     end
+    if oceanWarm then
+        oceanWarm:Show()
+        return
+    end
+    -- Keep a tiny 2x2 warm frame on-screen at near-zero alpha so the GPU
+    -- actually uploads sea.tga and ocean_fill.tga at login instead of
+    -- frustum-culling an off-screen frame until the map opens.
     oceanWarm = CreateFrame("Frame", nil, UIParent)
-    oceanWarm:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", -32, -32)
-    oceanWarm:SetSize(4, 4)
+    oceanWarm:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+    oceanWarm:SetSize(2, 2)
     oceanWarm:SetAlpha(0.01)
     oceanWarm:EnableMouse(false)
+    if oceanWarm.SetFrameStrata then
+        oceanWarm:SetFrameStrata("BACKGROUND")
+    end
     local sea = oceanWarm:CreateTexture(nil, "BACKGROUND")
     sea:SetAllPoints()
     sea:SetTexture(SEA_TEX, "CLAMP", "CLAMP", "LINEAR")
+    oceanWarm.sea = sea
     local fill = oceanWarm:CreateTexture(nil, "BACKGROUND")
     fill:SetAllPoints()
     fill:SetTexture(OCEAN_FILL, "REPEAT", "REPEAT", "LINEAR")
+    oceanWarm.fill = fill
     oceanWarm:Show()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(0, function()
+            if oceanWarm and oceanWarm.sea then
+                oceanWarm.sea:SetTexture(SEA_TEX, "CLAMP", "CLAMP", "LINEAR")
+                oceanWarm:Show()
+            end
+        end)
+    end
 end
 
 local function UpdateLandMasks(self, cw, ch)
@@ -1167,7 +1209,7 @@ local function UpdateTiles(self)
     local ch = Safe.Height(canvas, 668)
     local vL, vT, vR, vB = Geometry.View(map)
     local ppu = Geometry.PixelsPerUnit(canvas)
-    local pad = 0.08
+    local pad = 0.22
     vL, vT, vR, vB = vL - pad * (vR - vL), vT - pad * (vB - vT), vR + pad * (vR - vL), vB + pad * (vB - vT)
 
     self.frameToken = self.frameToken + 1
@@ -1187,12 +1229,38 @@ local function UpdateTiles(self)
         end
     end
 
+    -- Soft-hide off-screen tiles without immediately evicting their GPU texture
+    -- bindings; only recycle the oldest detail tiles when above SOFT_TILE_CACHE.
+    local cachedCount = 0
+    local evictKeys
     for key, tex in pairs(self.tileCache) do
+        cachedCount = cachedCount + 1
         if tex._token ~= self.frameToken then
-            tex:Hide()
-            tex._placedHost = nil
-            self.tileCache[key] = nil
-            self.tilePool[#self.tilePool + 1] = tex
+            if tex:IsShown() then
+                tex:Hide()
+            end
+            if tex._lvl ~= 3 then
+                evictKeys = evictKeys or {}
+                evictKeys[#evictKeys + 1] = key
+            end
+        end
+    end
+    if evictKeys and cachedCount > SOFT_TILE_CACHE then
+        table.sort(evictKeys, function(a, b)
+            local ta = self.tileCache[a]
+            local tb = self.tileCache[b]
+            return ((ta and ta._token) or 0) < ((tb and tb._token) or 0)
+        end)
+        local drop = cachedCount - SOFT_TILE_CACHE
+        for i = 1, math_min(drop, #evictKeys) do
+            local key = evictKeys[i]
+            local tex = self.tileCache[key]
+            if tex then
+                tex:Hide()
+                tex._placedHost = nil
+                self.tileCache[key] = nil
+                self.tilePool[#self.tilePool + 1] = tex
+            end
         end
     end
 end
@@ -1201,9 +1269,6 @@ local function UpdateOcean(self, cw, ch)
     if not self.host then
         return
     end
-    self.sea:ClearAllPoints()
-    self.sea:SetAllPoints(self.frame)
-
     LaySeaPicOnCanvas(self, cw, ch)
 
     -- The painted sea already includes the Maelstrom.
@@ -1367,6 +1432,7 @@ function CanvasProvider:OnAdded(map)
     self.seaPic = root:CreateTexture(nil, "BACKGROUND", nil, -7)
     self.seaPic:SetTexture(SEA_TEX, "CLAMP", "CLAMP", "LINEAR")
     self.seaPic:SetTexCoord(0, SEA_U, 0, 1)
+    PreloadOcean()
 
     self.landLayers = {}
     for _, lvl in ipairs({ 3, 2, 1 }) do
@@ -1458,6 +1524,7 @@ function CanvasProvider:Draw()
         if self.viewSeaFrame then
             self.viewSeaFrame:Hide()
         end
+        SetCanvasTileBackground(map, true)
         return
     end
     if not map or not map:IsVisible() then
@@ -1466,6 +1533,7 @@ function CanvasProvider:Draw()
         if self.viewSeaFrame then
             self.viewSeaFrame:Hide()
         end
+        SetCanvasTileBackground(map, true)
         SyncMarkerIcons(false)
         return
     end
@@ -1482,6 +1550,7 @@ function CanvasProvider:Draw()
     if not active and self.viewSeaFrame then
         self.viewSeaFrame:Hide()
     end
+    SetCanvasTileBackground(map, not active)
     FadeBlizzardOverlays(self, active)
     HideMarkerMapButtons()
     if not active then
@@ -1961,6 +2030,7 @@ function CanvasProvider:OnHide()
     if self.viewSeaFrame then
         self.viewSeaFrame:Hide()
     end
+    SetCanvasTileBackground(self:GetMap(), true)
     if ViewingBattlegroundMap(self:GetMap()) then
         return
     end
@@ -2214,15 +2284,19 @@ local function Attach()
     end
 end
 
+PreloadOcean()
+
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("PLAYER_LOGIN")
+loader:RegisterEvent("PLAYER_ENTERING_WORLD")
 loader:RegisterEvent("ADDON_LOADED")
 loader:SetScript("OnEvent", function(self, event, name)
-    if event == "PLAYER_LOGIN" or name == "Blizzard_WorldMap" then
+    if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" or name == "Blizzard_WorldMap" then
         PreloadOcean()
         Attach()
-        if provider then
-            self:UnregisterAllEvents()
+        if provider and event ~= "PLAYER_ENTERING_WORLD" then
+            self:UnregisterEvent("ADDON_LOADED")
+            self:UnregisterEvent("PLAYER_LOGIN")
         end
     end
 end)

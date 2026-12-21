@@ -245,13 +245,7 @@ function TileEngine.Preload()
         t:SetTexture(warmPaths[i], "CLAMP", "CLAMP", "LINEAR")
     end
     pf:Show()
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0.25, function()
-            pf:Hide()
-        end)
-    else
-        pf:Hide()
-    end
+    state.preloadFrame = pf
 end
 
 function TileEngine.GetTileCount()

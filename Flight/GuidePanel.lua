@@ -80,6 +80,9 @@ end
 
 local function Skin(frame, inset)
     if frame.SetBackdrop then
+        if _G.XiusCore and _G.XiusCore.GuardBackdrop then
+            _G.XiusCore:GuardBackdrop(frame)
+        end
         frame:SetBackdrop({
             bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
             edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",

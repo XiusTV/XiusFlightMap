@@ -214,6 +214,45 @@ local function WidenPaintedExtents()
     end
 end
 
+-- InstantPanAndZoom rebuilds the pan limits to the current map and clamps the
+-- view back inside it. Put the painted pan back after that clamp.
+local function PanPainted(scale, nx, ny)
+    if not (container and scale and nx and ny) then
+        return
+    end
+    WidenPaintedExtents()
+    if container.InstantPanAndZoom then
+        pcall(container.InstantPanAndZoom, container, scale, nx, ny, true)
+    end
+    WidenPaintedExtents()
+    local minX = Safe.Number(container.scrollXExtentsMin, nx) or nx
+    local maxX = Safe.Number(container.scrollXExtentsMax, nx) or nx
+    local minY = Safe.Number(container.scrollYExtentsMin, ny) or ny
+    local maxY = Safe.Number(container.scrollYExtentsMax, ny) or ny
+    if maxX < minX then
+        minX, maxX = maxX, minX
+    end
+    if maxY < minY then
+        minY, maxY = maxY, minY
+    end
+    nx = Clamp(nx, minX, maxX)
+    ny = Clamp(ny, minY, maxY)
+    if container.SetNormalizedHorizontalScroll then
+        pcall(container.SetNormalizedHorizontalScroll, container, nx)
+    end
+    if container.SetNormalizedVerticalScroll then
+        pcall(container.SetNormalizedVerticalScroll, container, ny)
+    end
+    container.currentScrollX = nx
+    container.targetScrollX = nx
+    container.currentScrollY = ny
+    container.targetScrollY = ny
+end
+
+function WM.PanPainted(scale, nx, ny)
+    PanPainted(scale, nx, ny)
+end
+
 local function Limits()
     local host = Safe.Number(map and map:GetMapID())
     local canvas = map and map:GetCanvas()
@@ -294,9 +333,7 @@ local function ApplyZoom(newScale)
     local keep = curScale / newScale
     local nx = x - (x - panX) * keep
     local ny = y - (y - panY) * keep
-    WidenPaintedExtents()
-    pcall(container.InstantPanAndZoom, container, newScale, nx, ny, true)
-    WidenPaintedExtents()
+    PanPainted(newScale, nx, ny)
 end
 
 local function ZoomStep(_, delta)
@@ -464,9 +501,7 @@ local function StepHost(toID)
         local cw = Safe.Width(canvas, 1002)
         local vw = Safe.Width(container, cw)
         local targetScale = vw / ((r - l) * cw)
-        WidenPaintedExtents()
-        pcall(container.InstantPanAndZoom, container, targetScale, (l + r) / 2, (t + b) / 2, true)
-        WidenPaintedExtents()
+        PanPainted(targetScale, (l + r) / 2, (t + b) / 2)
     end
     if WM.SetHeld then
         WM.SetHeld(false)
@@ -760,9 +795,7 @@ local function Attach()
         end
         if map:IsShown() then
             local least = Limits()
-            WidenPaintedExtents()
-            pcall(container.InstantPanAndZoom, container, math_max(least, prevScale or least), prevX or 0.5, prevY or 0.5, true)
-            WidenPaintedExtents()
+            PanPainted(math_max(least, prevScale or least), prevX or 0.5, prevY or 0.5)
         end
         if WM.SetHeld then
             WM.SetHeld(false)
@@ -986,9 +1019,7 @@ local function Attach()
         if Safe.Number(map:GetMapID()) == target then
             local scale = FitCurrentMapScale()
             if container.InstantPanAndZoom then
-                WidenPaintedExtents()
-                pcall(container.InstantPanAndZoom, container, scale, 0.5, 0.5, true)
-                WidenPaintedExtents()
+                PanPainted(scale, 0.5, 0.5)
             elseif map.ResetZoom then
                 securecallfunction(map.ResetZoom, map)
             elseif container.ResetZoom then
@@ -1098,12 +1129,16 @@ local function Attach()
         if C_Timer and C_Timer.After then
             C_Timer.After(0, function()
                 RestoreWorldPos()
-                OpenOnPlayerZone()
+                if not AtOpening() then
+                    OpenOnPlayerZone()
+                end
                 WidenPaintedExtents()
                 CheckWheelMode()
             end)
             C_Timer.After(0.1, function()
-                OpenOnPlayerZone()
+                if not AtOpening() then
+                    OpenOnPlayerZone()
+                end
             end)
             C_Timer.After(0.25, function()
                 if WM.QueueMapSettle then
@@ -1168,6 +1203,8 @@ function WM.QueueMapSettle()
         local nx = Safe.Number(container.GetNormalizedHorizontalScroll and container:GetNormalizedHorizontalScroll(), 0.5) or 0.5
         local ny = Safe.Number(container.GetNormalizedVerticalScroll and container:GetNormalizedVerticalScroll(), 0.5) or 0.5
         WM.viewMoving = false
+        -- Do not pan again here. Reapplying the pan rebuilds the limits and
+        -- snaps the map back to where the drag started.
         if settledScale and math_abs(scale - settledScale) < 0.0005
             and math_abs(nx - settledX) < 0.0005 and math_abs(ny - settledY) < 0.0005 then
             if WM.RefreshPaintedSea then
@@ -1176,13 +1213,10 @@ function WM.QueueMapSettle()
             return
         end
         settledScale, settledX, settledY = scale, nx, ny
-        WM.viewSettling = true
         WidenPaintedExtents()
-        if container.InstantPanAndZoom then
-            pcall(container.InstantPanAndZoom, container, scale, nx, ny, true)
-            WidenPaintedExtents()
+        if WM.RefreshPaintedSea then
+            WM.RefreshPaintedSea()
         end
-        WM.viewSettling = false
         if WM.Refresh then
             WM.Refresh()
         end
@@ -1234,9 +1268,7 @@ function WM.FocusMapPoint(mapID, x, y)
         local minZ = Safe.Number(canvasContainer.GetScaleForMinZoom and canvasContainer:GetScaleForMinZoom(), 1) or 1
         local maxZ = Safe.Number(canvasContainer.GetScaleForMaxZoom and canvasContainer:GetScaleForMaxZoom(), 8) or 8
         local target = math_min(maxZ, math_max(minZ * 3.4, minZ + 1.6))
-        WidenPaintedExtents()
-        pcall(canvasContainer.InstantPanAndZoom, canvasContainer, target, u, v, true)
-        WidenPaintedExtents()
+        PanPainted(target, u, v)
         if WM.SetHeld then
             WM.SetHeld(false)
         end

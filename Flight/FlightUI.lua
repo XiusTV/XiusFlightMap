@@ -400,12 +400,15 @@ local function EachMapTaxiNode(mapID, fn)
         local okF, faction = pcall(UnitFactionGroup, "player")
         playerFaction = (okF and Safe.String(faction, "Alliance")) or "Alliance"
     end
+    local FP = ns.FlightPaths
     for _, node in ipairs(nodes) do
         if type(node) == "table" and not Safe.IsSecret(node) and TaxiNodeServesPlayer(node, playerFaction) then
             local mx, my = TaxiNodeXY(node)
             local name = Safe.String(node.name)
             if mx and my and name and name ~= "" then
-                fn(node, name, mx, my, mapID)
+                if not (FP and FP.IsValidNode) or FP.IsValidNode(name, mapID, playerFaction) then
+                    fn(node, name, mx, my, mapID)
+                end
             end
         end
     end
@@ -659,6 +662,9 @@ local function ScanLiveTaxiNodes()
             local ty = okP and Safe.Number(ry) or nil
             local okNm, rawName = pcall(TaxiNodeName, slot)
             local name = okNm and Safe.String(rawName, "Flight Point " .. slot) or ("Flight Point " .. slot)
+            if ns.FlightPaths and ns.FlightPaths.MarkLiveNode then
+                ns.FlightPaths.MarkLiveNode(name)
+            end
             local nameLower = string_lower(name)
             local shortLower = nameLower:match("^([^,]+)") or nameLower
             local okC, rawCost = pcall(TaxiNodeCost, slot)
@@ -2530,6 +2536,9 @@ function UI.CreateWindow()
     f:Hide()
     UI.frame = f
     if f.SetBackdrop then
+        if _G.XiusCore and _G.XiusCore.GuardBackdrop then
+            _G.XiusCore:GuardBackdrop(f)
+        end
         f:SetBackdrop({
             bgFile = "Interface\\DialogFrame\\UI-DialogBox-Background",
             edgeFile = "Interface\\DialogFrame\\UI-DialogBox-Border",
@@ -3222,10 +3231,11 @@ guideEvents:SetScript("OnEvent", function(_, event, unit, _, spellID)
             end
         elseif event == "UNIT_SPELLCAST_SUCCEEDED" and unit == "player" and Services then
             local name
-            if type(GetSpellInfo) == "function" then
-                name = GetSpellInfo(spellID)
-            elseif C_Spell and C_Spell.GetSpellName then
+            if C_Spell and C_Spell.GetSpellName then
                 name = C_Spell.GetSpellName(spellID)
+            elseif C_Spell and C_Spell.GetSpellInfo then
+                local info = C_Spell.GetSpellInfo(spellID)
+                name = type(info) == "table" and info.name or nil
             end
             Services.OnGather(name)
         elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then

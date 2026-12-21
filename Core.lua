@@ -4,7 +4,6 @@
 ]]
 
 local addonName, ns = ...
-_G.XiusMaps = ns
 
 local type = type
 local pairs = pairs

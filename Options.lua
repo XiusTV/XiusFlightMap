@@ -380,12 +380,16 @@ function Options.Open()
         if not Options.ready then
             Options.Setup()
         end
+        local core = _G.XiusCore or _G.XiusUI
+        if core and core.OpenOptions then
+            core:OpenOptions("Maps")
+            return
+        end
         local Lib = SettingsLib()
         if Lib and Lib.OpenModule then
             Lib:OpenModule("Maps")
             return
         end
-        local core = _G.XiusCore or _G.XiusUI
         if core and core.OpenPage then
             core:OpenPage("Maps")
             return

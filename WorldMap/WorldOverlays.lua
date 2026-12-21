@@ -549,7 +549,9 @@ local function AutoZoomIfInCave()
             target = math_max(minZ, math_min(maxZ, target))
             local cu = (l + r) * 0.5
             local cv = (t + b) * 0.5
-            if container.InstantPanAndZoom then
+            if WM.PanPainted then
+                WM.PanPainted(target, cu, cv)
+            elseif container.InstantPanAndZoom then
                 pcall(container.InstantPanAndZoom, container, target, cu, cv)
             elseif container.SetZoomTarget then
                 pcall(container.SetZoomTarget, container, target)

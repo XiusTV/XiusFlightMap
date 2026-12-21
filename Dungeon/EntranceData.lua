@@ -33,9 +33,10 @@ ns.DungeonEntrances = {
 [3065]={c=0,x=-5021.0,y=-834.1,lo=13,hi=18},
 }
 
--- Dire Maul has a separate door for each wing. Map coords are Feralas 1444.
+-- Dire Maul wing doors. North stays on the entrance that already shows on the map.
+-- West and East sit in the side gates, level with those openings.
 ns.DungeonWingPortals = {
-    { id = 429, name = "Dire Maul (North)", map = 1444, u = 0.625, v = 0.249, c = 1, x = -3520.4, y = 1097.9, floor = 1, lo = 55, hi = 60 },
-    { id = 429, name = "Dire Maul (West)", map = 1444, u = 0.603, v = 0.302, c = 1, x = -3765.9, y = 1250.8, floor = 2, lo = 55, hi = 60 },
-    { id = 429, name = "Dire Maul (East)", map = 1444, u = 0.648, v = 0.302, c = 1, x = -3765.9, y = 938.1, floor = 5, lo = 55, hi = 60 },
+    { id = 429, name = "Dire Maul (North)", c = 1, x = -3908.0, y = 1130.0, floor = 1, lo = 55, hi = 60 },
+    { id = 429, name = "Dire Maul (West)", c = 1, x = -4053.0, y = 1283.0, floor = 2, lo = 55, hi = 60 },
+    { id = 429, name = "Dire Maul (East)", c = 1, x = -4053.0, y = 970.0, floor = 5, lo = 55, hi = 60 },
 }

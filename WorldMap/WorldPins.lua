@@ -428,15 +428,17 @@ local function GetFlightList(contMapID)
         return {}
     end
     local playerFaction = Safe.String(UnitFactionGroup and UnitFactionGroup("player"), "Alliance")
+    local FP = ns.FlightPaths
     local list = {}
     for _, node in ipairs(nodes) do
         if type(node) == "table" and not Safe.IsSecret(node) and NodeServesPlayer(node, playerFaction) then
+            local name = Safe.String(node.name, "Flight Point")
             local pos = node.position
-            if pos and not Safe.IsSecret(pos) then
+            if pos and not Safe.IsSecret(pos) and (not (FP and FP.IsValidNode) or FP.IsValidNode(name, contMapID, playerFaction)) then
                 local u, v = Safe.Number(pos.x), Safe.Number(pos.y)
                 if u and v then
                     list[#list + 1] = {
-                        name = Safe.String(node.name, "Flight Point"),
+                        name = name,
                         u = u,
                         v = v,
                         known = not node.isUndiscovered,
@@ -481,23 +483,8 @@ local function DrawFlights(parent, host, cw, ch, invScale)
     end
 end
 
-local function WingPortalWorld(portal)
-    if portal.map and portal.u and portal.v and Geometry.MapToWorld and Geometry.GetBox then
-        local box = Geometry.GetBox(portal.map)
-        local wx, wy = Geometry.MapToWorld(portal.map, portal.u, portal.v)
-        if box and wx and wy then
-            return box.continent, wx, wy
-        end
-    end
-    return portal.c, portal.x, portal.y
-end
-
 local function DrawPortalButton(parent, host, cw, ch, sz, instanceID, e, title, floor)
-    local continent, wx, wy = e.c, e.x, e.y
-    if e.map then
-        continent, wx, wy = WingPortalWorld(e)
-    end
-    local u, v = Geometry.WorldCoordsToHost(continent, wx, wy, host)
+    local u, v = Geometry.WorldCoordsToHost(e.c, e.x, e.y, host)
     if not (u and v and u >= 0 and u <= 1 and v >= 0 and v <= 1) then
         return
     end
@@ -547,13 +534,13 @@ local function DrawPortals(parent, host, cw, ch, invScale)
     for instanceID, e in pairs(entrances) do
         if not wingIDs[instanceID] then
             local meta = ns.DungeonData and ns.DungeonData[instanceID]
-            DrawPortalButton(parent, host, cw, ch, sz, instanceID, e, (meta and meta.name) or ("Instance " .. instanceID), nil)
+            pcall(DrawPortalButton, parent, host, cw, ch, sz, instanceID, e, (meta and meta.name) or ("Instance " .. instanceID), nil)
         end
     end
     if type(wings) == "table" then
         for i = 1, #wings do
             local portal = wings[i]
-            DrawPortalButton(parent, host, cw, ch, sz, portal.id, portal, portal.name, portal.floor)
+            pcall(DrawPortalButton, parent, host, cw, ch, sz, portal.id, portal, portal.name, portal.floor)
         end
     end
 end
@@ -1141,6 +1128,8 @@ local function DrawTransit(parent, host, cw, ch, zoom, invScale, showPaths, hadH
     end
 end
 
+local DrawServiceMark
+
 function WM.UpdatePins(parent, map, host, cw, ch)
     Recycle(flightPool)
     Recycle(portalPool)
@@ -1210,7 +1199,7 @@ function WM.UpdatePins(parent, map, host, cw, ch)
     end
 end
 
-function DrawServiceMark(parent, host, cw, ch, invScale)
+DrawServiceMark = function(parent, host, cw, ch, invScale)
     local db = ns.GetDB()
     local w = db and db.world
     local mark = WM.serviceMark
