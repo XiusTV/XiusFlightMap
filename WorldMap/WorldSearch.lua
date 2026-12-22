@@ -107,12 +107,20 @@ local function ShowPing(targetMapID, worldU, worldV)
 end
 
 pingDriver:SetScript("OnUpdate", function()
-    if not (pingTarget and pingFrame and WorldMapFrame and WorldMapFrame:IsShown()) then
+    if not pingTarget or not pingFrame or not WorldMapFrame or not WorldMapFrame:IsShown() then
+        HidePing()
+        return
+    end
+    if not pingTarget.worldU or not pingTarget.worldV then
         HidePing()
         return
     end
     local now = GetTime()
     if now >= pingUntil then
+        HidePing()
+        return
+    end
+    if not WorldMapFrame then
         HidePing()
         return
     end
@@ -314,7 +322,7 @@ local function OnResultClick(item)
         return
     end
     local target = item.data.mapID or Geometry.WorldMapID()
-    if WorldMapFrame and WorldMapFrame.SetMapID and target and securecallfunction then
+    if WorldMapFrame and WorldMapFrame.SetMapID and target and securecallfunction and not (InCombatLockdown and InCombatLockdown()) then
         securecallfunction(WorldMapFrame.SetMapID, WorldMapFrame, target)
     end
     if item.data.u and item.data.v then

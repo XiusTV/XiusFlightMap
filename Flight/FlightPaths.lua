@@ -490,15 +490,21 @@ end
 -- that do not exist on Forever. Filter against the curated Forever FP.nodes table
 -- plus any nodes observed live from a flight master via NumTaxiNodes().
 function FP.IsValidNode(name, contMapID, playerFaction)
-	local core = _G.XiusCore or _G.XiusUI
-	if not (core and type(core.IsForeverClient) == "function" and core:IsForeverClient()) then
-		return true
-	end
 	local full = Norm(name)
 	local short = Short(name)
 	local shortNoThe = StripLeadingThe(short)
 	if not full then
 		return false
+	end
+	-- Exclude the Druid-only one-way Nighthaven flight master (only flies to
+	-- Rut'theran Village / Thunder Bluff) from merged flight-map & world-map pins.
+	-- Talking directly to that NPC still renders live routes via NumTaxiNodes().
+	if short == "nighthaven" then
+		return false
+	end
+	local core = _G.XiusCore or _G.XiusUI
+	if not (core and type(core.IsForeverClient) == "function" and core:IsForeverClient()) then
+		return true
 	end
 	if FP.liveSeen[full] or (short and FP.liveSeen[short]) or (shortNoThe and FP.liveSeen[shortNoThe]) then
 		return true
@@ -515,13 +521,6 @@ function FP.IsValidNode(name, contMapID, playerFaction)
 	elseif playerFaction == "Horde" then
 		factionBit = 2
 	end
-	local playerClass
-	if type(UnitClass) == "function" then
-		local okC, _, classFile = pcall(UnitClass, "player")
-		if okC and type(classFile) == "string" then
-			playerClass = classFile
-		end
-	end
 	for _, rec in pairs(FP.nodes) do
 		if (expectedMapIdx == nil and rec[2] ~= 30) or rec[2] == expectedMapIdx then
 			local recFull = Norm(rec[1])
@@ -530,8 +529,7 @@ function FP.IsValidNode(name, contMapID, playerFaction)
 			if recFull == full or (short and recShort == short) or (shortNoThe and recNoThe == shortNoThe) then
 				local bits = rec[5]
 				local factionOk = (not factionBit) or (not bits) or bits == 3 or bits == factionBit
-				local classOk = (not rec[6]) or (not playerClass) or rec[6] == playerClass
-				if factionOk and classOk then
+				if factionOk and not rec[6] then
 					return true
 				end
 			end

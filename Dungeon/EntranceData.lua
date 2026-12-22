@@ -19,7 +19,7 @@ ns.DungeonEntrances = {
 [329]={c=0,x=3392.3,y=-3378.5,lo=58,hi=60},
 [349]={c=1,x=-1432.7,y=2925.0,lo=46,hi=55},
 [389]={c=1,x=1816.8,y=-4423.4,lo=13,hi=18},
-[429]={c=1,x=-3908.0,y=1130.0,lo=55,hi=60},
+[429]={c=1,x=-3765.0,y=1130.0,lo=55,hi=60},
 [2959]={c=0,x=216.7,y=316.7,lo=28,hi=33},
 [2970]={c=0,x=-12362.5,y=888.0,lo=35,hi=42},
 [2974]={c=1,x=4250.0,y=-5283.3,lo=55,hi=60},
@@ -36,7 +36,7 @@ ns.DungeonEntrances = {
 -- Dire Maul wing doors. North stays on the entrance that already shows on the map.
 -- West and East sit in the side gates, level with those openings.
 ns.DungeonWingPortals = {
-    { id = 429, name = "Dire Maul (North)", c = 1, x = -3908.0, y = 1130.0, floor = 1, lo = 55, hi = 60 },
-    { id = 429, name = "Dire Maul (West)", c = 1, x = -4053.0, y = 1283.0, floor = 2, lo = 55, hi = 60 },
-    { id = 429, name = "Dire Maul (East)", c = 1, x = -4053.0, y = 970.0, floor = 5, lo = 55, hi = 60 },
+    { id = 429, name = "Dire Maul (North)", c = 1, x = -3528.0, y = 1102.0, floor = 1, lo = 55, hi = 60 },
+    { id = 429, name = "Dire Maul (West)", c = 1, x = -3740.0, y = 1252.0, floor = 2, lo = 55, hi = 60 },
+    { id = 429, name = "Dire Maul (East)", c = 1, x = -3740.0, y = 950.0, floor = 5, lo = 55, hi = 60 },
 }

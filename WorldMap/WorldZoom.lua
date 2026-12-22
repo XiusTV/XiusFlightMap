@@ -197,7 +197,10 @@ end
 -- Widen pan limits only after Blizzard has finished opening the map.
 -- Writing them during ResetZoom taints the read that happens before the emote.
 local function WidenPaintedExtents()
-    if not (map and container and container.CalculateScrollExtents) then
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
+    if not map or not container or not container.CalculateScrollExtents then
         return
     end
     local host = Safe.Number(map:GetMapID())
@@ -214,15 +217,36 @@ local function WidenPaintedExtents()
     end
 end
 
+-- Restore Blizzard's clean untainted scroll extents whenever the map closes,
+-- so opening WorldMapFrame later in combat never inherits taint on ScrollContainer.
+local function CleanScrollExtents()
+    if not (container and container.CalculateScrollExtents) then
+        return
+    end
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
+    if securecallfunction then
+        pcall(securecallfunction, container.CalculateScrollExtents, container)
+    end
+end
+
 -- InstantPanAndZoom rebuilds the pan limits to the current map and clamps the
 -- view back inside it. Put the painted pan back after that clamp.
 local function PanPainted(scale, nx, ny)
     if not (container and scale and nx and ny) then
         return
     end
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
     WidenPaintedExtents()
     if container.InstantPanAndZoom then
-        pcall(container.InstantPanAndZoom, container, scale, nx, ny, true)
+        if securecallfunction then
+            pcall(securecallfunction, container.InstantPanAndZoom, container, scale, nx, ny, true)
+        else
+            pcall(container.InstantPanAndZoom, container, scale, nx, ny, true)
+        end
     end
     WidenPaintedExtents()
     local minX = Safe.Number(container.scrollXExtentsMin, nx) or nx
@@ -238,15 +262,19 @@ local function PanPainted(scale, nx, ny)
     nx = Clamp(nx, minX, maxX)
     ny = Clamp(ny, minY, maxY)
     if container.SetNormalizedHorizontalScroll then
-        pcall(container.SetNormalizedHorizontalScroll, container, nx)
+        if securecallfunction then
+            pcall(securecallfunction, container.SetNormalizedHorizontalScroll, container, nx)
+        else
+            pcall(container.SetNormalizedHorizontalScroll, container, nx)
+        end
     end
     if container.SetNormalizedVerticalScroll then
-        pcall(container.SetNormalizedVerticalScroll, container, ny)
+        if securecallfunction then
+            pcall(securecallfunction, container.SetNormalizedVerticalScroll, container, ny)
+        else
+            pcall(container.SetNormalizedVerticalScroll, container, ny)
+        end
     end
-    container.currentScrollX = nx
-    container.targetScrollX = nx
-    container.currentScrollY = ny
-    container.targetScrollY = ny
 end
 
 function WM.PanPainted(scale, nx, ny)
@@ -280,7 +308,7 @@ local function StopZoom(settled)
 end
 
 local function CheckWheelMode()
-    if not (map and container and container.SetMouseWheelZoomMode) then
+    if not map or not container or not container.SetMouseWheelZoomMode then
         return
     end
     local host = Safe.Number(map:GetMapID())
@@ -482,8 +510,14 @@ local function WantedHost()
 end
 
 local function StepHost(toID)
-    local fromID = Safe.Number(map and map:GetMapID())
-    if not (fromID and toID and fromID ~= toID) then
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
+    if not map or not container then
+        return
+    end
+    local fromID = Safe.Number(map:GetMapID())
+    if not fromID or not toID or fromID == toID then
         return
     end
     local left, top, right, bottom = Geometry.View(map)
@@ -515,7 +549,7 @@ end
 local handoverAcc = 0
 
 local function OnHandoverUpdate(_, elapsed)
-    if not (map and map:IsVisible() and container) then
+    if not map or not container or not map:IsVisible() then
         return
     end
     WidenPaintedExtents()
@@ -564,7 +598,10 @@ local function ParentHostFor(host)
 end
 
 dragWatch:SetScript("OnUpdate", function(self)
-    local leftBtn = container and container.mouseButtonInfo and container.mouseButtonInfo.LeftButton
+    if not map or not container then
+        return self:Hide()
+    end
+    local leftBtn = container.mouseButtonInfo and container.mouseButtonInfo.LeftButton
     if not (leftBtn and leftBtn.down) or (InCombatLockdown and InCombatLockdown()) then
         return self:Hide()
     end
@@ -589,13 +626,21 @@ dragWatch:SetScript("OnUpdate", function(self)
 end)
 
 local function Attach()
-    if map or not (WorldMapFrame and WorldMapFrame.GetCanvasContainer) then
+    if map or not WorldMapFrame or not WorldMapFrame.GetCanvasContainer then
         return
     end
     map = WorldMapFrame
+    if not map then
+        return
+    end
     container = map:GetCanvasContainer()
-    if not (container and container.CalculateScrollExtentsAtScale and container.InstantPanAndZoom) then
+    if not container or not container.CalculateScrollExtentsAtScale or not container.InstantPanAndZoom then
         map, container = nil, nil
+        return
+    end
+    -- Shadow the file-scope frame so Attach and its callbacks keep a non-nil map.
+    local map = map
+    if not map then
         return
     end
 
@@ -618,7 +663,14 @@ local function Attach()
     watcher:SetScript("OnUpdate", OnHandoverUpdate)
     watcher:Show()
 
-    container:HookScript("OnMouseWheel", ZoomStep)
+    local userPanned = false
+    container:HookScript("OnMouseWheel", function(...)
+        userPanned = true
+        ZoomStep(...)
+    end)
+    container:HookScript("OnMouseDown", function()
+        userPanned = true
+    end)
     local pinDownX, pinDownY, rightMapID
     local function CursorMapPoint()
         local x, y
@@ -700,7 +752,7 @@ local function Attach()
             return
         end
         StartNavigate()
-        if button == "RightButton" and rightMapID and map.SetMapID and Safe.Number(map:GetMapID()) ~= rightMapID then
+        if button == "RightButton" and rightMapID and map.SetMapID and Safe.Number(map:GetMapID()) ~= rightMapID and not (InCombatLockdown and InCombatLockdown()) then
             securecallfunction(map.SetMapID, map, rightMapID)
         end
         rightMapID = nil
@@ -978,12 +1030,13 @@ local function Attach()
 
     -- Opening the map returns to the player's zone and fits the whole zone in view.
     local function OpenOnPlayerZone()
-        if not (map and map:IsShown() and map.SetMapID and container) then
+        if not map or not map:IsShown() or not map.SetMapID or not container then
             return
         end
+        local inCombat = InCombatLockdown and InCombatLockdown()
         local battleground = WM.PlayerBattlegroundMap and WM.PlayerBattlegroundMap()
         if battleground then
-            if Safe.Number(map:GetMapID()) ~= battleground then
+            if not inCombat and Safe.Number(map:GetMapID()) ~= battleground then
                 securecallfunction(map.SetMapID, map, battleground)
             end
             if Safe.Number(map:GetMapID()) == battleground then
@@ -1013,7 +1066,7 @@ local function Attach()
         if WM.SetHeld then
             WM.SetHeld(true)
         end
-        if Safe.Number(map:GetMapID()) ~= target then
+        if not inCombat and Safe.Number(map:GetMapID()) ~= target then
             securecallfunction(map.SetMapID, map, target)
         end
         if Safe.Number(map:GetMapID()) == target then
@@ -1046,6 +1099,9 @@ local function Attach()
     end
 
     local function ApplyWorldWindow()
+        if InCombatLockdown and InCombatLockdown() then
+            return
+        end
         local db = ns.GetDB()
         db.world = db.world or {}
         if not db.world._mapSizeV2 then
@@ -1084,11 +1140,12 @@ local function Attach()
         map:SetPoint(pos[1], UIParent, pos[2] or pos[1], pos[3], pos[4])
     end
 
+    local mapMovableHooked = false
     local function EnableWorldMove()
-        if map._xiusMovable then
+        if mapMovableHooked or (InCombatLockdown and InCombatLockdown()) then
             return
         end
-        map._xiusMovable = true
+        mapMovableHooked = true
         map:SetMovable(true)
         map:SetClampedToScreen(true)
         local parent = map.BorderFrame or map
@@ -1118,8 +1175,16 @@ local function Attach()
         end)
     end
 
+    map:HookScript("OnHide", function()
+        CleanScrollExtents()
+    end)
+
     map:HookScript("OnShow", function()
         UpdateGripVisibility()
+        if InCombatLockdown and InCombatLockdown() then
+            return
+        end
+        userPanned = false
         EnableWorldMove()
         ApplyWorldWindow()
         RestoreWorldPos()
@@ -1128,20 +1193,29 @@ local function Attach()
         OpenOnPlayerZone()
         if C_Timer and C_Timer.After then
             C_Timer.After(0, function()
+                if InCombatLockdown and InCombatLockdown() then
+                    return
+                end
                 RestoreWorldPos()
-                if not AtOpening() then
+                if not userPanned and not AtOpening() then
                     OpenOnPlayerZone()
                 end
                 WidenPaintedExtents()
                 CheckWheelMode()
             end)
             C_Timer.After(0.1, function()
-                if not AtOpening() then
+                if InCombatLockdown and InCombatLockdown() then
+                    return
+                end
+                if not userPanned and not AtOpening() then
                     OpenOnPlayerZone()
                 end
             end)
             C_Timer.After(0.25, function()
-                if WM.QueueMapSettle then
+                if InCombatLockdown and InCombatLockdown() then
+                    return
+                end
+                if not userPanned and not (IsMouseButtonDown and IsMouseButtonDown()) and WM.QueueMapSettle then
                     WM.QueueMapSettle()
                 end
             end)
@@ -1154,7 +1228,7 @@ local function Attach()
         db.world.window = { ModerateWindowSize() }
         db.world._mapSizeV2 = true
         db.world.pos = nil
-        if not (map and not (InCombatLockdown and InCombatLockdown()) and not (map.IsMaximized and map:IsMaximized())) then
+        if not map or (InCombatLockdown and InCombatLockdown()) or (map.IsMaximized and map:IsMaximized()) then
             return
         end
         ApplyKeptSize(LogWidth())
@@ -1187,7 +1261,7 @@ function WM.QueueMapSettle()
         if token ~= settleToken then
             return
         end
-        if not (map and map:IsShown() and container) then
+        if not map or not map:IsShown() or not container then
             WM.viewMoving = false
             return
         end
@@ -1233,7 +1307,7 @@ function WM.FocusMapPoint(mapID, x, y)
     if not map then
         Attach()
     end
-    if not (map and map.SetMapID) then
+    if not map or not map.SetMapID then
         return
     end
     if not map:IsShown() then
@@ -1247,10 +1321,12 @@ function WM.FocusMapPoint(mapID, x, y)
         WM.SetHeld(true)
     end
     if Safe.Number(map:GetMapID()) ~= mapID then
-        securecallfunction(map.SetMapID, map, mapID)
+        if not (InCombatLockdown and InCombatLockdown()) then
+            securecallfunction(map.SetMapID, map, mapID)
+        end
     end
     local function ZoomIn()
-        if not (map and map:IsShown()) then
+        if not map or not map:IsShown() then
             return
         end
         local host = Safe.Number(map:GetMapID())

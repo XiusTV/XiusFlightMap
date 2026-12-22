@@ -159,7 +159,12 @@ function RC.BuildHopCanvas(nameA, nameB, cx0, cy0, cx1, cy1)
 	end
 	local path = FP and FP.FindPath and FP.FindPath(nameA, nameB) or nil
 	local pts = path and path[5]
-	if type(pts) ~= "table" or #pts < 4 then
+	if type(pts) ~= "table" then
+		local fx, fy = FallbackArc(cx0, cy0, cx1, cy1)
+		RC._hopCache[cacheKey] = { fx, fy }
+		return fx, fy
+	end
+	if #pts < 4 then
 		local fx, fy = FallbackArc(cx0, cy0, cx1, cy1)
 		RC._hopCache[cacheKey] = { fx, fy }
 		return fx, fy
@@ -228,7 +233,10 @@ function RC.BuildHopCanvas(nameA, nameB, cx0, cy0, cx1, cy1)
 end
 
 function RC.PolylineLength(xs, ys)
-	local n = xs and #xs or 0
+	if type(xs) ~= "table" or type(ys) ~= "table" then
+		return 0
+	end
+	local n = #xs
 	if n < 2 then
 		return 0
 	end

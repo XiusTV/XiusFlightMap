@@ -10,6 +10,7 @@ local pairs = pairs
 local ipairs = ipairs
 local pcall = pcall
 local math_abs = math.abs
+local math_floor = math.floor
 local math_max = math.max
 local math_min = math.min
 local math_sqrt = math.sqrt
@@ -1016,7 +1017,7 @@ local function DrawTransit(parent, host, cw, ch, zoom, invScale, showPaths, hadH
             local u, v
             if hub.worldU and hub.worldV then
                 u, v = Geometry.Convert(Geometry.WorldMapID(), host, hub.worldU, hub.worldV)
-            else
+            elseif hub.m and hub.v and hub.u then
                 u, v = Geometry.WorldCoordsToHost(hub.m, -hub.v, -hub.u, host)
             end
             if u and v then
@@ -1058,7 +1059,10 @@ local function DrawTransit(parent, host, cw, ch, zoom, invScale, showPaths, hadH
         T.EachDeparture(function(hubID, destID, rt)
             local hub = hubs[hubID]
             local dest = hubs[destID]
-            if not (hub and dest) then
+            if not hub then
+                return
+            end
+            if not dest then
                 return
             end
             local u, v
@@ -1073,7 +1077,7 @@ local function DrawTransit(parent, host, cw, ch, zoom, invScale, showPaths, hadH
             if not docked then
                 if hub.worldU and hub.worldV then
                     u, v = Geometry.Convert(Geometry.WorldMapID(), host, hub.worldU, hub.worldV)
-                else
+                elseif hub.m and hub.v and hub.u then
                     u, v = Geometry.WorldCoordsToHost(hub.m, -hub.v, -hub.u, host)
                 end
             end
@@ -1129,6 +1133,265 @@ local function DrawTransit(parent, host, cw, ch, zoom, invScale, showPaths, hadH
 end
 
 local DrawServiceMark
+local explorePool = {}
+local exploreCache = {}
+local exploreHighlight
+local exploreActiveKey
+
+function WM.ClearExploreCache()
+    for k in pairs(exploreCache) do
+        exploreCache[k] = nil
+    end
+end
+
+local function HideExplorePins()
+    for i = 1, #explorePool do
+        explorePool[i]:Hide()
+    end
+    if exploreHighlight then
+        exploreHighlight:Hide()
+    end
+end
+
+local function GetZoneExploreData(zoneID)
+    local cached = exploreCache[zoneID]
+    if cached ~= nil then
+        return cached or nil
+    end
+    local artByMap = ns.FogArtByMap
+    local overlaysByArt = ns.FogOverlays
+    if not (artByMap and overlaysByArt) then
+        exploreCache[zoneID] = false
+        return nil
+    end
+    local artID = artByMap[zoneID]
+    local pieces = artID and overlaysByArt[artID]
+    if type(pieces) ~= "table" or #pieces == 0 then
+        exploreCache[zoneID] = false
+        return nil
+    end
+    local explored = {}
+    local exploredFileIDs = {}
+    if C_MapExplorationInfo and C_MapExplorationInfo.GetExploredMapTextures then
+        local ok, list = pcall(C_MapExplorationInfo.GetExploredMapTextures, zoneID)
+        if ok and type(list) == "table" and not Safe.IsSecret(list) then
+            for i = 1, #list do
+                local item = list[i]
+                if type(item) == "table" and not Safe.IsSecret(item) and not item.isShownByMouseOver then
+                    local ox = Safe.Number(item.offsetX)
+                    local oy = Safe.Number(item.offsetY)
+                    if ox and oy then
+                        explored[#explored + 1] = { ox, oy }
+                    end
+                    local fids = item.fileDataIDs
+                    if type(fids) == "table" and not Safe.IsSecret(fids) then
+                        for k = 1, #fids do
+                            local fid = Safe.Number(fids[k])
+                            if fid then
+                                exploredFileIDs[fid] = true
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local zoneName = "Zone"
+    if C_Map and C_Map.GetMapInfo then
+        local okI, info = pcall(C_Map.GetMapInfo, zoneID)
+        if okI and type(info) == "table" and not Safe.IsSecret(info) then
+            zoneName = Safe.String(info.name, zoneName) or zoneName
+        end
+    end
+    local total = #pieces
+    local done = 0
+    local missing = {}
+    for i = 1, total do
+        local p = pieces[i]
+        local pw, ph, ox, oy, fids = p[1], p[2], p[3], p[4], p[5]
+        if pw and ph and ox and oy then
+            local found = false
+            for j = 1, #explored do
+                local e = explored[j]
+                if math_abs(e[1] - ox) <= 4 and math_abs(e[2] - oy) <= 4 then
+                    found = true
+                    break
+                end
+            end
+            if not found and type(fids) == "table" then
+                for k = 1, #fids do
+                    if exploredFileIDs[fids[k]] then
+                        found = true
+                        break
+                    end
+                end
+            end
+            if found then
+                done = done + 1
+            else
+                missing[#missing + 1] = p
+            end
+        end
+    end
+    if #missing == 0 then
+        exploreCache[zoneID] = false
+        return nil
+    end
+    local rec = {
+        zoneID = zoneID,
+        zoneName = zoneName,
+        done = done,
+        total = total,
+        pct = math_floor((done / total) * 100 + 0.5),
+        missing = missing,
+    }
+    exploreCache[zoneID] = rec
+    return rec
+end
+
+local function PositionExploreHighlight(parent, host, cw, ch, zoneID, ox, oy, pw, ph, level)
+    local u1, v1 = Geometry.Convert(zoneID, host, ox / 1002, oy / 668)
+    local u2, v2 = Geometry.Convert(zoneID, host, (ox + pw) / 1002, (oy + ph) / 668)
+    if not (u1 and v1 and u2 and v2) then
+        return
+    end
+    if not exploreHighlight then
+        exploreHighlight = CreateFrame("Frame", nil, parent)
+        local fill = exploreHighlight:CreateTexture(nil, "ARTWORK")
+        fill:SetAllPoints()
+        fill:SetColorTexture(1.0, 0.84, 0.20, 0.22)
+        exploreHighlight.fill = fill
+    end
+    if exploreHighlight:GetParent() ~= parent then
+        exploreHighlight:SetParent(parent)
+    end
+    local left = math_min(u1, u2) * cw
+    local top = math_min(v1, v2) * ch
+    local w = math_max(4, math_abs(u2 - u1) * cw)
+    local h = math_max(4, math_abs(v2 - v1) * ch)
+    exploreHighlight:ClearAllPoints()
+    exploreHighlight:SetPoint("TOPLEFT", parent, "TOPLEFT", left, -top)
+    exploreHighlight:SetSize(w, h)
+    if level then
+        exploreHighlight:SetFrameLevel(math_max(1, level - 1))
+    end
+    exploreHighlight:Show()
+end
+
+local function DrawExplorePins(parent, host, cw, ch, invScale)
+    HideExplorePins()
+    if not (parent and host and ns.FogArtByMap and ns.FogOverlays) then
+        exploreActiveKey = nil
+        return
+    end
+    local sz = 16 * (invScale or 1)
+    local btnIdx = 0
+    for zoneID in pairs(ns.FogArtByMap) do
+        if zoneID ~= 947 and zoneID ~= 1414 and zoneID ~= 1415 and Geometry.IsZoneHost(zoneID) then
+            local rec = GetZoneExploreData(zoneID)
+            if rec then
+                local missing = rec.missing
+                for i = 1, #missing do
+                    local p = missing[i]
+                    local pw, ph, ox, oy = p[1], p[2], p[3], p[4]
+                    local zu = (ox + pw * 0.5) / 1002
+                    local zv = (oy + ph * 0.5) / 668
+                    local hu, hv = Geometry.Convert(zoneID, host, zu, zv)
+                    if hu and hv and hu >= -2.0 and hu <= 3.0 and hv >= -2.0 and hv <= 3.0 then
+                        btnIdx = btnIdx + 1
+                        local btn = explorePool[btnIdx]
+                        if not btn then
+                            btn = CreateFrame("Button", nil, parent)
+                            btn:EnableMouse(true)
+                            btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+                            local outer = btn:CreateTexture(nil, "ARTWORK")
+                            outer:SetAllPoints(btn)
+                            outer:SetTexture(ns.Data.ICON_ROOT .. "badge_circle.tga")
+                            outer:SetVertexColor(0.10, 0.08, 0.04, 0.92)
+                            btn.outer = outer
+                            local ring = btn:CreateTexture(nil, "OVERLAY", nil, 1)
+                            ring:SetPoint("CENTER", btn, "CENTER", 0, 0)
+                            ring:SetTexture(ns.Data.ICON_ROOT .. "badge_circle.tga")
+                            ring:SetVertexColor(1.00, 0.84, 0.20, 1)
+                            btn.ring = ring
+                            local core = btn:CreateTexture(nil, "OVERLAY", nil, 2)
+                            core:SetPoint("CENTER", btn, "CENTER", 0, 0)
+                            core:SetTexture(ns.Data.ICON_ROOT .. "badge_circle.tga")
+                            core:SetVertexColor(0.20, 0.14, 0.04, 1)
+                            btn.core = core
+                            local pip = btn:CreateTexture(nil, "OVERLAY", nil, 3)
+                            pip:SetPoint("CENTER", btn, "CENTER", 0, 0)
+                            pip:SetTexture(ns.Data.ICON_ROOT .. "badge_circle.tga")
+                            pip:SetVertexColor(1.00, 0.92, 0.45, 1)
+                            btn.pip = pip
+                            btn:SetScript("OnEnter", function(self)
+                                GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+                                GameTooltip:SetText("Unexplored Area", 1, 0.84, 0.20)
+                                GameTooltip:AddLine(format("%s  %.1f, %.1f", self._zoneName or "Zone", (self._zu or 0) * 100, (self._zv or 0) * 100), 0.9, 0.9, 0.9)
+                                GameTooltip:AddLine(format("Explored: %d/%d (%d%%)", self._done or 0, self._total or 0, self._pct or 0), 0.45, 0.85, 1)
+                                GameTooltip:AddLine("Left-click: Show discovery area", 0.78, 0.78, 0.78)
+                                GameTooltip:AddLine("Right-click: Set GPS waypoint", 0.78, 0.78, 0.78)
+                                GameTooltip:Show()
+                            end)
+                            btn:SetScript("OnLeave", function()
+                                GameTooltip:Hide()
+                            end)
+                            btn:SetScript("OnClick", function(self, button)
+                                if button == "RightButton" then
+                                    if ns.GPS and ns.GPS.SetWaypoint and self._zoneID and self._zu and self._zv then
+                                        ns.GPS.SetWaypoint(self._zoneID, self._zu, self._zv, (self._zoneName or "Zone") .. " Discovery")
+                                    end
+                                    return
+                                end
+                                if exploreActiveKey == self._key then
+                                    exploreActiveKey = nil
+                                    if exploreHighlight then exploreHighlight:Hide() end
+                                else
+                                    exploreActiveKey = self._key
+                                    PositionExploreHighlight(self:GetParent(), self._host, self._cw, self._ch, self._zoneID, self._ox, self._oy, self._pw, self._ph, self:GetFrameLevel())
+                                end
+                            end)
+                            explorePool[btnIdx] = btn
+                        end
+                        if btn:GetParent() ~= parent then
+                            btn:SetParent(parent)
+                        end
+                        btn:SetSize(sz, sz)
+                        if btn.ring then btn.ring:SetSize(sz * 0.84, sz * 0.84) end
+                        if btn.core then btn.core:SetSize(sz * 0.56, sz * 0.56) end
+                        if btn.pip then btn.pip:SetSize(sz * 0.30, sz * 0.30) end
+                        btn:ClearAllPoints()
+                        btn:SetPoint("CENTER", parent, "TOPLEFT", hu * cw, -hv * ch)
+                        local parentLevel = 1
+                        if parent and parent.GetFrameLevel then
+                            parentLevel = parent:GetFrameLevel() or 1
+                        end
+                        btn:SetFrameLevel(parentLevel + 10)
+                        btn._host = host
+                        btn._zoneID = zoneID
+                        btn._zoneName = rec.zoneName
+                        btn._zu = zu
+                        btn._zv = zv
+                        btn._ox = ox
+                        btn._oy = oy
+                        btn._pw = pw
+                        btn._ph = ph
+                        btn._cw = cw
+                        btn._ch = ch
+                        btn._done = rec.done
+                        btn._total = rec.total
+                        btn._pct = rec.pct
+                        btn._key = format("%d:%d:%d", zoneID, ox, oy)
+                        btn:Show()
+                        if exploreActiveKey == btn._key then
+                            PositionExploreHighlight(parent, host, cw, ch, zoneID, ox, oy, pw, ph, btn:GetFrameLevel())
+                        end
+                    end
+                end
+            end
+        end
+    end
+end
 
 function WM.UpdatePins(parent, map, host, cw, ch)
     Recycle(flightPool)
@@ -1141,9 +1404,10 @@ function WM.UpdatePins(parent, map, host, cw, ch)
     hoveredTransitRoute = nil
     Recycle(labelPool)
     Recycle(zoneLabelPool)
+    HideExplorePins()
     local db = ns.GetDB()
     local w = db.world
-    if not (w and w.enabled ~= false and host and map) then
+    if not w or w.enabled == false or not host or not map then
         lastPinCtx.active = false
         for _, pt in pairs(lastHubCoords) do
             pt.active = false
@@ -1193,6 +1457,9 @@ function WM.UpdatePins(parent, map, host, cw, ch)
     lastPinCtx.showTowns = showTowns
     lastPinCtx.showServices = showServices
     SyncDuplicateTownsfolk(lastPinCtx.showFlights, lastPinCtx.showTowns, lastPinCtx.showServices)
+    if w.showExplorePins == true then
+        DrawExplorePins(parent, host, cw, ch, invScale)
+    end
     DrawServiceMark(parent, host, cw, ch, invScale)
     if WM.UpdateOverlays then
         WM.UpdateOverlays(parent, map, host, cw, ch, zoom, invScale)
@@ -1203,7 +1470,7 @@ DrawServiceMark = function(parent, host, cw, ch, invScale)
     local db = ns.GetDB()
     local w = db and db.world
     local mark = WM.serviceMark
-    if not w or w.showServices == false or not (mark and mark.mapID and mark.x and mark.y and parent and host) then
+    if not w or w.showServices == false or not mark or not mark.mapID or not mark.x or not mark.y or not parent or not host then
         if servicePin then
             servicePin:Hide()
         end
@@ -1270,9 +1537,13 @@ DrawServiceMark = function(parent, host, cw, ch, invScale)
     servicePin:SetFrameLevel((parent.GetFrameLevel and parent:GetFrameLevel() or 1) + 12)
     servicePin:ClearAllPoints()
     servicePin:SetPoint("CENTER", parent, "TOPLEFT", u * cw, -v * ch)
-    servicePin.icon:SetTexture(mark.icon or "Interface\\Icons\\INV_Misc_Bag_10")
-    servicePin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-    servicePin.label:SetText(mark.typeName or "")
+    if servicePin.icon then
+        servicePin.icon:SetTexture(mark.icon or "Interface\\Icons\\INV_Misc_Bag_10")
+        servicePin.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    end
+    if servicePin.label then
+        servicePin.label:SetText(mark.typeName or "")
+    end
     servicePin._name = mark.name
     servicePin._title = mark.title
     servicePin._typeName = mark.typeName

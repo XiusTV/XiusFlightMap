@@ -359,7 +359,14 @@ local function AddGroup(cam, vw, vh)
     local raid = type(IsInRaid) == "function" and IsInRaid()
     for i = 1, n do
         local unit = raid and ("raid" .. i) or ("party" .. i)
-        if type(UnitIsUnit) == "function" and UnitIsUnit(unit, "player") then
+        local isSelf = false
+        if type(UnitIsUnit) == "function" then
+            local okSelf, same = pcall(UnitIsUnit, unit, "player")
+            if okSelf and canaccessvalue(same) and same then
+                isSelf = true
+            end
+        end
+        if isSelf then
             -- skip self; the player arrow covers that
         else
             local cx, cy = Tiles.UnitCanvasPos(unit)
@@ -516,7 +523,7 @@ function Overlays.Init(viewport)
         state.route:Hide()
     end
 
-    local ticker = CreateFrame("Frame")
+    local ticker = CreateFrame("Frame", nil, (ns.UI and ns.UI.frame) or viewport)
     ticker.acc = 0
     ticker:SetScript("OnUpdate", function(self, elapsed)
         if not (ns.UI and ns.UI.frame and ns.UI.frame:IsShown()) then
@@ -608,15 +615,6 @@ function Overlays.Refresh(cam, vw, vh)
     end
     ReleaseAll()
     RefreshPlayer(cam, vw, vh)
-    if DB().showInteriors ~= false then
-        AddCities(cam, vw, vh, false)
-    end
-    if DB().showOtherFaction then
-        AddCities(cam, vw, vh, true)
-    end
-    if DB().showInteriors ~= false then
-        AddMapLinks(cam, vw, vh)
-    end
     AddPlaceNames(cam, vw, vh)
     AddGathering(cam, vw, vh)
     AddNPCs(cam, vw, vh)

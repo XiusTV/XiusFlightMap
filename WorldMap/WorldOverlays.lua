@@ -75,7 +75,10 @@ local function BuildGroups()
 end
 
 local function EnsureCaveLayer(pinParent)
-    local root = (pinParent and pinParent.GetParent and pinParent:GetParent()) or pinParent
+    if not pinParent then
+        return nil
+    end
+    local root = (pinParent.GetParent and pinParent:GetParent()) or pinParent
     if not root then
         return nil
     end
@@ -514,7 +517,7 @@ local function AutoZoomIfInCave()
         parentZone = (cave[2] == 0) and 1415 or 1414
     end
     inAutoZoom = true
-    if Safe.Number(WorldMapFrame:GetMapID()) ~= parentZone and WorldMapFrame.SetMapID and securecallfunction then
+    if not (InCombatLockdown and InCombatLockdown()) and Safe.Number(WorldMapFrame:GetMapID()) ~= parentZone and WorldMapFrame.SetMapID and securecallfunction then
         securecallfunction(WorldMapFrame.SetMapID, WorldMapFrame, parentZone)
     end
     if C_Timer and C_Timer.After then

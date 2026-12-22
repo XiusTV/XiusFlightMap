@@ -208,12 +208,28 @@ local function ScrollList(delta)
     if not scroll then
         return
     end
-    local maxScroll = scroll:GetVerticalScrollRange() or 0
-    local nextScroll = (scroll:GetVerticalScroll() or 0) - ((delta or 0) * 36)
+    if scroll.UpdateScrollChildRect then
+        scroll:UpdateScrollChildRect()
+    end
+    local sb = scroll.ScrollBar or _G["XiusMapsWorldPaneScrollScrollBar"]
+    local maxScroll = Safe.Number(scroll:GetVerticalScrollRange(), 0) or 0
+    if maxScroll <= 0 and state.child then
+        local ch = Safe.Number(state.child:GetHeight(), 0) or 0
+        local sh = Safe.Number(scroll:GetHeight(), 0) or 0
+        maxScroll = math_max(0, ch - sh)
+    end
+    if sb and sb.SetMinMaxValues then
+        sb:SetMinMaxValues(0, maxScroll)
+    end
+    local cur = (sb and sb.GetValue and Safe.Number(sb:GetValue())) or Safe.Number(scroll:GetVerticalScroll(), 0) or 0
+    local nextScroll = cur - ((Safe.Number(delta, 0) or 0) * 42)
     if nextScroll < 0 then
         nextScroll = 0
     elseif nextScroll > maxScroll then
         nextScroll = maxScroll
+    end
+    if sb and sb.SetValue then
+        sb:SetValue(nextScroll)
     end
     scroll:SetVerticalScroll(nextScroll)
 end
@@ -504,6 +520,9 @@ local function ServiceHit(rec)
 end
 
 local function AddServiceDetails(y, rec, indent)
+    if not rec then
+        return y
+    end
     local label = rec.name or "Unknown"
     if rec.title and rec.title ~= "" then
         label = label .. "  -  " .. rec.title
@@ -621,7 +640,7 @@ function WM.FocusService(rec, navigate)
     end
     if WM.FocusMapPoint then
         WM.FocusMapPoint(rec.mapID, rec.x, rec.y)
-    elseif Map() and Map().SetMapID and securecallfunction then
+    elseif Map() and Map().SetMapID and securecallfunction and not (InCombatLockdown and InCombatLockdown()) then
         securecallfunction(Map().SetMapID, Map(), rec.mapID)
     end
 end
@@ -646,6 +665,24 @@ function WM.RefreshQuestPane()
         height = BuildQuests()
     end
     state.child:SetHeight(math_max(40, height))
+    if state.scroll then
+        if state.scroll.UpdateScrollChildRect then
+            state.scroll:UpdateScrollChildRect()
+        end
+        local sb = state.scroll.ScrollBar or _G["XiusMapsWorldPaneScrollScrollBar"]
+        local maxScroll = Safe.Number(state.scroll:GetVerticalScrollRange(), 0) or 0
+        if maxScroll <= 0 then
+            local sh = Safe.Number(state.scroll:GetHeight(), 0) or 0
+            maxScroll = math_max(0, math_max(40, height) - sh)
+        end
+        if sb and sb.SetMinMaxValues then
+            sb:SetMinMaxValues(0, maxScroll)
+            local cur = Safe.Number(sb.GetValue and sb:GetValue(), 0) or 0
+            if cur > maxScroll then
+                sb:SetValue(maxScroll)
+            end
+        end
+    end
     for _, btn in ipairs(state.tabs or {}) do
         local on = btn._id == state.tab
         btn.text:SetTextColor(on and GOLD[1] or DIM[1], on and GOLD[2] or DIM[2], on and GOLD[3] or DIM[3])
@@ -971,8 +1008,30 @@ local function LayoutParchment()
     end
     if frame.scroll and frame.body and frame.child then
         local bodyHeight = (frame.body:GetStringHeight() or 20) + 12
-        frame.child:SetHeight(math_max(40, bodyHeight))
+        local rewardHeight = 0
+        if frame.rewardBox and frame.rewardBox:IsShown() then
+            frame.rewardBox:ClearAllPoints()
+            frame.rewardBox:SetPoint("TOPLEFT", frame.body, "BOTTOMLEFT", 0, -10)
+            frame.rewardBox:SetWidth(math_max(60, textWidth - 8))
+            rewardHeight = (frame.rewardBox._contentHeight or 0) + 16
+        end
+        frame.child:SetHeight(math_max(40, bodyHeight + rewardHeight))
     end
+end
+
+local function QuestLogIndexForID(questID)
+    if not questID then return nil end
+    if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then
+        local ok, idx = pcall(C_QuestLog.GetLogIndexForQuestID, questID)
+        idx = ok and Safe.Number(idx) or nil
+        if idx and idx > 0 then return idx end
+    end
+    if GetQuestLogIndexByID then
+        local ok, idx = pcall(GetQuestLogIndexByID, questID)
+        idx = ok and Safe.Number(idx) or nil
+        if idx and idx > 0 then return idx end
+    end
+    return nil
 end
 
 local function EnsureParchment()
@@ -1032,7 +1091,7 @@ local function EnsureParchment()
 
     local scroll = CreateFrame("ScrollFrame", nil, frame, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", title, "BOTTOMLEFT", 0, -8)
-    scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -22, 18)
+    scroll:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", -22, 42)
     scroll:EnableMouseWheel(true)
     scroll:SetScript("OnMouseWheel", function(self, delta)
         local nextScroll = (self:GetVerticalScroll() or 0) - delta * 28
@@ -1068,9 +1127,462 @@ local function EnsureParchment()
     end
     body:SetTextColor(0.12, 0.08, 0.02)
     frame.body = body
+
+    local rewardBox = CreateFrame("Frame", nil, child)
+    rewardBox:SetPoint("TOPLEFT", body, "BOTTOMLEFT", 0, -10)
+    rewardBox:SetWidth(PANEL_W - 44)
+    rewardBox:SetHeight(1)
+    rewardBox:Hide()
+    rewardBox.pool = {}
+    rewardBox.labels = {}
+    frame.rewardBox = rewardBox
+
+    -- Standard Blizzard quest action buttons along the bottom of the parchment.
+    local abandonBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    abandonBtn:SetSize(74, 22)
+    abandonBtn:SetPoint("BOTTOMLEFT", frame, "BOTTOMLEFT", 14, 12)
+    abandonBtn:SetText("Abandon")
+    abandonBtn:SetScript("OnClick", function()
+        local qid = frame._questID
+        if not qid then return end
+        local idx = QuestLogIndexForID and QuestLogIndexForID(qid)
+        if idx and SelectQuestLogEntry then
+            pcall(SelectQuestLogEntry, idx)
+        elseif C_QuestLog and C_QuestLog.SetSelectedQuest then
+            pcall(C_QuestLog.SetSelectedQuest, qid)
+        end
+        if C_QuestLog and C_QuestLog.SetAbandonQuest then
+            pcall(C_QuestLog.SetAbandonQuest)
+        elseif SetAbandonQuest then
+            pcall(SetAbandonQuest)
+        end
+        local qName = (GetAbandonQuestName and Safe.String(GetAbandonQuestName())) or QuestTitle(qid) or "this quest"
+        if StaticPopup_Show then
+            if C_QuestLog and C_QuestLog.GetAbandonQuestItems then
+                local okI, items = pcall(C_QuestLog.GetAbandonQuestItems)
+                if okI and type(items) == "table" and #items > 0 then
+                    StaticPopup_Show("ABANDON_QUEST_WITH_ITEMS", qName)
+                    return
+                end
+            end
+            StaticPopup_Show("ABANDON_QUEST", qName)
+        end
+    end)
+    frame.abandonBtn = abandonBtn
+
+    local shareBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    shareBtn:SetSize(64, 22)
+    shareBtn:SetPoint("LEFT", abandonBtn, "RIGHT", 4, 0)
+    shareBtn:SetText("Share")
+    shareBtn:SetScript("OnClick", function()
+        local qid = frame._questID
+        if not qid then return end
+        local idx = QuestLogIndexForID and QuestLogIndexForID(qid)
+        if idx and SelectQuestLogEntry then
+            pcall(SelectQuestLogEntry, idx)
+        elseif C_QuestLog and C_QuestLog.SetSelectedQuest then
+            pcall(C_QuestLog.SetSelectedQuest, qid)
+        end
+        if QuestLogPushQuest then
+            pcall(QuestLogPushQuest)
+        elseif C_QuestLog and C_QuestLog.PushQuest then
+            pcall(C_QuestLog.PushQuest)
+        end
+    end)
+    frame.shareBtn = shareBtn
+
+    local trackBtn = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    trackBtn:SetSize(68, 22)
+    trackBtn:SetPoint("LEFT", shareBtn, "RIGHT", 4, 0)
+    trackBtn:SetText("Track")
+    trackBtn:SetScript("OnClick", function()
+        local qid = frame._questID
+        if not qid then return end
+        local watched = false
+        if C_QuestLog and C_QuestLog.GetQuestWatchType then
+            local okW, wt = pcall(C_QuestLog.GetQuestWatchType, qid)
+            watched = okW and wt ~= nil
+        elseif IsQuestWatched and QuestLogIndexForID then
+            local idx = QuestLogIndexForID(qid)
+            if idx then
+                local okW, w = pcall(IsQuestWatched, idx)
+                watched = okW and Safe.Flag(w)
+            end
+        end
+        if watched then
+            if C_QuestLog and C_QuestLog.RemoveQuestWatch then
+                pcall(C_QuestLog.RemoveQuestWatch, qid)
+            elseif RemoveQuestWatch and QuestLogIndexForID then
+                local idx = QuestLogIndexForID(qid)
+                if idx then pcall(RemoveQuestWatch, idx) end
+            end
+            trackBtn:SetText("Track")
+        else
+            if C_QuestLog and C_QuestLog.AddQuestWatch then
+                pcall(C_QuestLog.AddQuestWatch, qid)
+            elseif AddQuestWatch and QuestLogIndexForID then
+                local idx = QuestLogIndexForID(qid)
+                if idx then pcall(AddQuestWatch, idx) end
+            end
+            trackBtn:SetText("Untrack")
+        end
+    end)
+    frame.trackBtn = trackBtn
+
     frame:Hide()
     state.parchment = frame
     return frame
+end
+
+local function FormatQuestMoney(copper)
+    copper = Safe.Number(copper, 0) or 0
+    if copper <= 0 then
+        return nil
+    end
+    local g = math.floor(copper / 10000)
+    local s = math.floor((copper % 10000) / 100)
+    local c = copper % 100
+    local parts = {}
+    if g > 0 then
+        parts[#parts + 1] = g .. "|TInterface\\MoneyFrame\\UI-GoldIcon:12:12:2:-1|t"
+    end
+    if s > 0 or g > 0 then
+        parts[#parts + 1] = s .. "|TInterface\\MoneyFrame\\UI-SilverIcon:12:12:2:-1|t"
+    end
+    if c > 0 or #parts == 0 then
+        parts[#parts + 1] = c .. "|TInterface\\MoneyFrame\\UI-CopperIcon:12:12:2:-1|t"
+    end
+    return table.concat(parts, "  ")
+end
+
+local function FormatQuestXP(xp)
+    xp = Safe.Number(xp, 0) or 0
+    if xp <= 0 then
+        return nil
+    end
+    if type(BreakUpLargeNumbers) == "function" then
+        local ok, str = pcall(BreakUpLargeNumbers, xp)
+        str = ok and Safe.String(str) or nil
+        if str and str ~= "" then
+            return str .. " XP"
+        end
+    end
+    return tostring(xp) .. " XP"
+end
+
+local function AcquireRewardLabel(box, idx, isHeader)
+    local fs = box.labels[idx]
+    if not fs then
+        local fontName = isHeader and (_G.QuestTitleFont and "QuestTitleFont" or "GameFontNormal")
+            or (_G.QuestFont and "QuestFont" or "GameFontHighlight")
+        fs = box:CreateFontString(nil, "OVERLAY", fontName)
+        fs:SetJustifyH("LEFT")
+        fs:SetJustifyV("TOP")
+        if fs.SetWordWrap then
+            fs:SetWordWrap(true)
+        end
+        box.labels[idx] = fs
+    else
+        local fontObj = isHeader and (_G.QuestTitleFont or _G.GameFontNormal) or (_G.QuestFont or _G.GameFontHighlight)
+        if fontObj and fs.SetFontObject then
+            fs:SetFontObject(fontObj)
+        end
+    end
+    if isHeader then
+        fs:SetTextColor(0.18, 0.10, 0.02)
+    else
+        fs:SetTextColor(0.12, 0.08, 0.02)
+    end
+    return fs
+end
+
+local function AcquireRewardButton(box, idx)
+    local btn = box.pool[idx]
+    if btn then
+        return btn
+    end
+    btn = CreateFrame("Button", nil, box)
+    btn:SetHeight(40)
+    btn:EnableMouse(true)
+    btn:RegisterForClicks("LeftButtonUp")
+
+    local iconFrame = CreateFrame("Frame", nil, btn)
+    iconFrame:SetSize(36, 36)
+    iconFrame:SetPoint("LEFT", btn, "LEFT", 0, 0)
+    local iconBg = iconFrame:CreateTexture(nil, "BACKGROUND")
+    iconBg:SetAllPoints(iconFrame)
+    iconBg:SetColorTexture(0, 0, 0, 1)
+
+    local icon = iconFrame:CreateTexture(nil, "ARTWORK")
+    icon:SetPoint("TOPLEFT", iconFrame, "TOPLEFT", 1, -1)
+    icon:SetPoint("BOTTOMRIGHT", iconFrame, "BOTTOMRIGHT", -1, 1)
+    icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    btn.icon = icon
+
+    -- Clean 1px quality border around the outside of the icon (no green wash over the art).
+    local border = iconFrame:CreateTexture(nil, "OVERLAY")
+    border:SetAllPoints(iconFrame)
+    border:SetTexture("Interface\\Common\\WhiteIconFrame")
+    btn.border = border
+
+    local nameFrame = btn:CreateTexture(nil, "BACKGROUND")
+    nameFrame:SetTexture("Interface\\QuestFrame\\UI-QuestItemNameFrame")
+    nameFrame:SetTexCoord(0.14, 0.88, 0.16, 0.84)
+    nameFrame:SetPoint("LEFT", iconFrame, "RIGHT", -1, 0)
+    nameFrame:SetPoint("RIGHT", btn, "RIGHT", 0, 0)
+    nameFrame:SetHeight(36)
+    btn.nameFrame = nameFrame
+
+    local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+    hl:SetPoint("TOPLEFT", iconFrame, "TOPLEFT", 0, 0)
+    hl:SetPoint("BOTTOMRIGHT", nameFrame, "BOTTOMRIGHT", -2, 1)
+    hl:SetColorTexture(1, 0.92, 0.65, 0.14)
+
+    local count = iconFrame:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
+    count:SetPoint("BOTTOMRIGHT", icon, "BOTTOMRIGHT", -1, 1)
+    count:SetJustifyH("RIGHT")
+    btn.count = count
+
+    local name = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    name:SetPoint("LEFT", iconFrame, "RIGHT", 8, 0)
+    name:SetPoint("RIGHT", btn, "RIGHT", -8, 0)
+    name:SetJustifyH("LEFT")
+    name:SetShadowOffset(1, -1)
+    name:SetShadowColor(0, 0, 0, 1)
+    if name.SetWordWrap then
+        name:SetWordWrap(true)
+    end
+    btn.name = name
+    btn:SetScript("OnEnter", function(self)
+        if not GameTooltip then
+            return
+        end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        local shown = false
+        if self._kind == "spell" and self._spellID and GameTooltip.SetSpellByID then
+            shown = pcall(GameTooltip.SetSpellByID, GameTooltip, self._spellID)
+        elseif self._kind and self._index and GameTooltip.SetQuestLogItem then
+            shown = pcall(GameTooltip.SetQuestLogItem, GameTooltip, self._kind, self._index)
+        end
+        if not shown and self._link and GameTooltip.SetHyperlink then
+            shown = pcall(GameTooltip.SetHyperlink, GameTooltip, self._link)
+        end
+        if not shown and self._itemID and GameTooltip.SetItemByID then
+            shown = pcall(GameTooltip.SetItemByID, GameTooltip, self._itemID)
+        end
+        if not shown and self._name then
+            GameTooltip:SetText(self._name, 1, 0.82, 0)
+        end
+        GameTooltip:Show()
+    end)
+    btn:SetScript("OnLeave", function(self)
+        if GameTooltip and GameTooltip:IsOwned(self) then
+            GameTooltip:Hide()
+        end
+    end)
+    btn:SetScript("OnClick", function(self)
+        if self._link and IsModifiedClick and IsModifiedClick("CHATLINK") then
+            if HandleModifiedItemClick then
+                pcall(HandleModifiedItemClick, self._link)
+            elseif ChatEdit_InsertLink then
+                pcall(ChatEdit_InsertLink, self._link)
+            end
+        end
+    end)
+    box.pool[idx] = btn
+    return btn
+end
+
+local function PopulateParchmentRewards(frame, questID)
+    local box = frame and frame.rewardBox
+    if not box then
+        return
+    end
+    for i = 1, #box.labels do
+        box.labels[i]:Hide()
+    end
+    for i = 1, #box.pool do
+        box.pool[i]:Hide()
+    end
+    local xp = 0
+    if type(GetQuestLogRewardXP) == "function" then
+        local ok, v = pcall(GetQuestLogRewardXP, questID)
+        xp = (ok and Safe.Number(v, 0)) or 0
+        if xp <= 0 then
+            local ok2, v2 = pcall(GetQuestLogRewardXP)
+            xp = (ok2 and Safe.Number(v2, 0)) or 0
+        end
+    end
+    local money = 0
+    if type(GetQuestLogRewardMoney) == "function" then
+        local ok, v = pcall(GetQuestLogRewardMoney, questID)
+        money = (ok and Safe.Number(v, 0)) or 0
+        if money <= 0 then
+            local ok2, v2 = pcall(GetQuestLogRewardMoney)
+            money = (ok2 and Safe.Number(v2, 0)) or 0
+        end
+    end
+    local choices = {}
+    if type(GetNumQuestLogChoices) == "function" and type(GetQuestLogChoiceInfo) == "function" then
+        local okN, n = pcall(GetNumQuestLogChoices, questID, true)
+        n = (okN and Safe.Number(n, 0)) or 0
+        if n <= 0 then
+            local okN2, n2 = pcall(GetNumQuestLogChoices)
+            n = (okN2 and Safe.Number(n2, 0)) or 0
+        end
+        for i = 1, n do
+            local okI, name, tex, count, quality, _, itemID = pcall(GetQuestLogChoiceInfo, i)
+            if okI then
+                local link
+                if type(GetQuestLogItemLink) == "function" then
+                    local okL, l = pcall(GetQuestLogItemLink, "choice", i)
+                    link = okL and Safe.String(l) or nil
+                end
+                choices[#choices + 1] = {
+                    kind = "choice",
+                    index = i,
+                    name = Safe.String(name, "Reward Item"),
+                    texture = Safe.String(tex) or Safe.Number(tex),
+                    count = Safe.Number(count, 1) or 1,
+                    quality = Safe.Number(quality, 1) or 1,
+                    itemID = Safe.Number(itemID),
+                    link = link,
+                }
+            end
+        end
+    end
+    local rewards = {}
+    if type(GetNumQuestLogRewards) == "function" and type(GetQuestLogRewardInfo) == "function" then
+        local okN, n = pcall(GetNumQuestLogRewards, questID)
+        n = (okN and Safe.Number(n, 0)) or 0
+        if n <= 0 then
+            local okN2, n2 = pcall(GetNumQuestLogRewards)
+            n = (okN2 and Safe.Number(n2, 0)) or 0
+        end
+        for i = 1, n do
+            local okI, name, tex, count, quality, _, itemID = pcall(GetQuestLogRewardInfo, i)
+            if okI then
+                local link
+                if type(GetQuestLogItemLink) == "function" then
+                    local okL, l = pcall(GetQuestLogItemLink, "reward", i)
+                    link = okL and Safe.String(l) or nil
+                end
+                rewards[#rewards + 1] = {
+                    kind = "reward",
+                    index = i,
+                    name = Safe.String(name, "Reward Item"),
+                    texture = Safe.String(tex) or Safe.Number(tex),
+                    count = Safe.Number(count, 1) or 1,
+                    quality = Safe.Number(quality, 1) or 1,
+                    itemID = Safe.Number(itemID),
+                    link = link,
+                }
+            end
+        end
+    end
+    local spellReward
+    if type(GetQuestLogRewardSpell) == "function" then
+        local okS, tex, name, _, _, _, _, _, _, spellID = pcall(GetQuestLogRewardSpell)
+        name = okS and Safe.String(name) or nil
+        if name and name ~= "" then
+            spellReward = {
+                kind = "spell",
+                name = name,
+                texture = Safe.String(tex) or Safe.Number(tex),
+                spellID = Safe.Number(spellID),
+                count = 1,
+                quality = 1,
+            }
+        end
+    end
+
+    local xpStr = FormatQuestXP(xp)
+    local moneyStr = FormatQuestMoney(money)
+    if not xpStr and not moneyStr and #choices == 0 and #rewards == 0 and not spellReward then
+        box._contentHeight = 0
+        box:Hide()
+        return
+    end
+
+    local labelIdx = 0
+    local btnIdx = 0
+    local y = 0
+    local w = math_max(120, (frame.body and frame.body:GetWidth()) or (PANEL_W - 44))
+    box:SetWidth(w)
+
+    local function AddText(str, isHeader, gapBefore)
+        if gapBefore and gapBefore > 0 then
+            y = y + gapBefore
+        end
+        labelIdx = labelIdx + 1
+        local fs = AcquireRewardLabel(box, labelIdx, isHeader)
+        fs:ClearAllPoints()
+        fs:SetPoint("TOPLEFT", box, "TOPLEFT", 0, -y)
+        fs:SetWidth(w)
+        fs:SetText(str)
+        fs:Show()
+        local h = math_max(isHeader and 18 or 14, fs:GetStringHeight() or 16)
+        y = y + h + 4
+    end
+
+    local function AddItemList(list)
+        for i = 1, #list do
+            local item = list[i]
+            btnIdx = btnIdx + 1
+            local btn = AcquireRewardButton(box, btnIdx)
+            btn:ClearAllPoints()
+            btn:SetPoint("TOPLEFT", box, "TOPLEFT", 0, -y)
+            btn:SetWidth(w)
+            btn._kind = item.kind
+            btn._index = item.index
+            btn._link = item.link
+            btn._itemID = item.itemID
+            btn._spellID = item.spellID
+            btn._name = item.name
+            btn.icon:SetTexture(item.texture or "Interface\\Icons\\INV_Misc_QuestionMark")
+            if item.count and item.count > 1 then
+                btn.count:SetText(tostring(item.count))
+                btn.count:Show()
+            else
+                btn.count:Hide()
+            end
+            if item.quality and item.quality >= 2 and _G.ITEM_QUALITY_COLORS and _G.ITEM_QUALITY_COLORS[item.quality] then
+                local qc = _G.ITEM_QUALITY_COLORS[item.quality]
+                btn.border:SetVertexColor(qc.r, qc.g, qc.b, 0.95)
+            else
+                btn.border:SetVertexColor(0.55, 0.45, 0.28, 0.85)
+            end
+            btn.name:SetText(item.name or "Reward")
+            btn.name:SetTextColor(1, 1, 1)
+            btn:Show()
+            y = y + 44
+        end
+    end
+
+    AddText("Rewards", true, 0)
+    if xpStr then
+        AddText("Experience: " .. xpStr, false, 2)
+    end
+    if moneyStr then
+        AddText("Money: " .. moneyStr, false, 0)
+    end
+    if #choices > 0 then
+        AddText("Choose one of these rewards:", false, 4)
+        AddItemList(choices)
+    end
+    if #rewards > 0 or spellReward then
+        AddText("You will receive:", false, 4)
+        if #rewards > 0 then
+            AddItemList(rewards)
+        end
+        if spellReward then
+            AddItemList({ spellReward })
+        end
+    end
+
+    box._contentHeight = y
+    box:SetHeight(math_max(1, y))
+    box:Show()
 end
 
 local function ShowParchment(questID)
@@ -1097,26 +1609,46 @@ local function ShowParchment(questID)
     if text == "" then
         text = "Quest text is not available yet."
     end
+    frame._questID = questID
     frame.title:SetText(QuestTitle(questID))
     frame.body:SetText(text)
-    local height = (frame.body:GetStringHeight() or 20) + 12
+    PopulateParchmentRewards(frame, questID)
+    if frame.shareBtn then
+        local pushable = false
+        if GetQuestLogPushable then
+            local okP, p = pcall(GetQuestLogPushable)
+            pushable = okP and Safe.Flag(p)
+        elseif C_QuestLog and C_QuestLog.IsPushableQuest then
+            local okP, p = pcall(C_QuestLog.IsPushableQuest, questID)
+            pushable = okP and Safe.Flag(p)
+        end
+        local inGroup = (IsInGroup and IsInGroup()) or (GetNumGroupMembers and (Safe.Number(GetNumGroupMembers(), 0) or 0) > 1)
+        if pushable and inGroup then
+            frame.shareBtn:Enable()
+        else
+            frame.shareBtn:Disable()
+        end
+    end
+    if frame.trackBtn then
+        local watched = false
+        if C_QuestLog and C_QuestLog.GetQuestWatchType then
+            local okW, wt = pcall(C_QuestLog.GetQuestWatchType, questID)
+            watched = okW and wt ~= nil
+        elseif IsQuestWatched and QuestLogIndexForID then
+            local idx = QuestLogIndexForID(questID)
+            if idx then
+                local okW, w = pcall(IsQuestWatched, idx)
+                watched = okW and Safe.Flag(w)
+            end
+        end
+        frame.trackBtn:SetText(watched and "Untrack" or "Track")
+    end
+    local height = (frame.body:GetStringHeight() or 20) + 12 + ((frame.rewardBox and frame.rewardBox:IsShown() and (frame.rewardBox._contentHeight or 0) + 16) or 0)
     frame.child:SetHeight(math_max(40, height))
     frame.scroll:SetVerticalScroll(0)
     state.parchmentShown = true
     LayoutParchment()
     frame:Show()
-    if C_Timer and C_Timer.After then
-        C_Timer.After(0, function()
-            if state.parchmentShown then
-                LayoutParchment()
-            end
-        end)
-        C_Timer.After(0.05, function()
-            if state.parchmentShown then
-                LayoutParchment()
-            end
-        end)
-    end
     if state.panel then
         state.panel:Hide()
     end
@@ -1256,7 +1788,7 @@ local function PaintedPoint(mapID, x, y)
     return host, 0.5, 0.5
 end
 
-KeepPaintedQuestMap = function(questID)
+KeepPaintedQuestMap = function(questID, forceFocus)
     if WM._keepingPainted then
         return
     end
@@ -1273,21 +1805,24 @@ KeepPaintedQuestMap = function(questID)
         local mapID, x, y = QuestWaypoint(questID)
         local host, u, v = PaintedPoint(mapID, x, y)
         local map = Map()
-        if host and map and map.SetMapID and Safe.Number(map.GetMapID and map:GetMapID()) ~= host and securecallfunction then
+        local curMapID = map and map.GetMapID and Safe.Number(map:GetMapID()) or nil
+        local changedMap = false
+        if host and map and map.SetMapID and curMapID ~= host and securecallfunction and not (InCombatLockdown and InCombatLockdown()) then
             securecallfunction(map.SetMapID, map, host)
+            changedMap = true
         end
-        if host and u and v and WM.FocusMapPoint then
+        local needFocus = forceFocus or changedMap or state.lastFocusedQuest ~= questID or state.lastFocusedHost ~= host
+        if needFocus and host and u and v and WM.FocusMapPoint then
             WM.FocusMapPoint(host, u, v)
-        end
-        if WM.Refresh then
-            WM.Refresh()
+            state.lastFocusedQuest = questID
+            state.lastFocusedHost = host
         end
     end)
     WM._keepingPainted = nil
 end
 
 function WM.KeepPaintedQuestMap()
-    KeepPaintedQuestMap(WM.questFocus)
+    KeepPaintedQuestMap(WM.questFocus, false)
 end
 
 function OpenQuestText(questID)
@@ -1317,54 +1852,51 @@ function WM.ShowQuestOnPaintedMap(questID, openText)
     if InCombatLockdown and InCombatLockdown() then
         return
     end
+    state.questFocusSeq = (state.questFocusSeq or 0) + 1
+    local seq = state.questFocusSeq
     WM.questFocus = questID
     if C_QuestLog and C_QuestLog.SetSelectedQuest then
         pcall(C_QuestLog.SetSelectedQuest, questID)
     end
-    KeepPaintedQuestMap(questID)
+    KeepPaintedQuestMap(questID, true)
     if openText ~= false then
         OpenQuestText(questID)
     end
-    local function Again()
-        if WM.questFocus ~= questID then
+    local function Settle()
+        if state.questFocusSeq ~= seq or WM.questFocus ~= questID then
             return
         end
-        KeepPaintedQuestMap(questID)
+        HideBlizzardQuestDetails()
+        KeepPaintedQuestMap(questID, false)
         if state.readingQuest == questID and not state.parchmentShown then
             ShowParchment(questID)
+            SyncDefaultLog()
+            LayoutPane()
         end
-        SyncDefaultLog()
-        LayoutPane()
+        if WM.questFocus == questID then
+            WM.questFocus = nil
+        end
     end
     if C_Timer and C_Timer.After then
-        C_Timer.After(0, Again)
-        C_Timer.After(0.1, Again)
-        C_Timer.After(0.25, Again)
-        C_Timer.After(0.45, function()
-            Again()
-            if WM.questFocus == questID then
-                WM.questFocus = nil
-            end
-        end)
+        C_Timer.After(0.15, Settle)
     else
-        Again()
-        WM.questFocus = nil
+        Settle()
     end
 end
 
 function WatchDetails()
     local details = DetailsFrame()
-    if not (details and details.HookScript) or details._xiusReadHook then
+    if not details or not details.HookScript or state.detailsReadHooked then
         return
     end
-    details._xiusReadHook = true
+    state.detailsReadHooked = true
     details:HookScript("OnShow", function(self)
         if WM.questFocus or state.readingQuest then
             state.hidingDetails = true
             pcall(self.Hide, self)
             state.hidingDetails = nil
             if WM.questFocus then
-                KeepPaintedQuestMap(WM.questFocus)
+                KeepPaintedQuestMap(WM.questFocus, false)
             end
         end
     end)
@@ -1404,12 +1936,26 @@ local function AfterExternalQuestOpen(questID)
         return
     end
     WM.questFocus = questID
+    state.pendingExternalQuest = questID
+    if state.pendingExternalTimer then
+        return
+    end
     if C_Timer and C_Timer.After then
+        state.pendingExternalTimer = true
         C_Timer.After(0, function()
-            WM.ShowQuestOnPaintedMap(questID, true)
+            state.pendingExternalTimer = nil
+            local qid = state.pendingExternalQuest
+            state.pendingExternalQuest = nil
+            if qid then
+                WM.ShowQuestOnPaintedMap(qid, true)
+            end
         end)
     else
-        WM.ShowQuestOnPaintedMap(questID, true)
+        local qid = state.pendingExternalQuest
+        state.pendingExternalQuest = nil
+        if qid then
+            WM.ShowQuestOnPaintedMap(qid, true)
+        end
     end
 end
 
@@ -1444,7 +1990,7 @@ HookQuestClicks = function()
             if battleground then
                 local function ShowBattleground()
                     local map = Map()
-                    if map and map.SetMapID and Safe.Number(map.GetMapID and map:GetMapID()) ~= battleground then
+                    if map and map.SetMapID and Safe.Number(map.GetMapID and map:GetMapID()) ~= battleground and not (InCombatLockdown and InCombatLockdown()) then
                         if securecallfunction then
                             securecallfunction(map.SetMapID, map, battleground)
                         end
@@ -1470,7 +2016,7 @@ HookQuestClicks = function()
                     C_Timer.After(0, function()
                         local host = PaintedHost(uiMapId)
                         local map = Map()
-                        if host and map and map.SetMapID and securecallfunction then
+                        if host and map and map.SetMapID and securecallfunction and not (InCombatLockdown and InCombatLockdown()) then
                             securecallfunction(map.SetMapID, map, host)
                         end
                         if WM.Refresh then
@@ -1503,9 +2049,18 @@ HookQuestClicks = function()
         end
     end
     local tracker = _G.QuestObjectiveTracker
-    if tracker and not tracker._xiusQuestMap and tracker.OnBlockHeaderClick then
-        tracker._xiusQuestMap = true
-        hooksecurefunc(tracker, "OnBlockHeaderClick", function(_, block)
+    if tracker and not state.trackerHooked and tracker.OnBlockHeaderClick then
+        state.trackerHooked = true
+        hooksecurefunc(tracker, "OnBlockHeaderClick", function(_, block, mouseButton)
+            if mouseButton and mouseButton ~= "LeftButton" then
+                return
+            end
+            if (IsModifiedClick and (IsModifiedClick("CHATLINK") or IsModifiedClick("QUESTWATCHTOGGLE")))
+                or (IsShiftKeyDown and IsShiftKeyDown())
+                or (IsControlKeyDown and IsControlKeyDown())
+                or (IsAltKeyDown and IsAltKeyDown()) then
+                return
+            end
             local questID = block and Safe.Number(block.id or block.questID)
             if questID then
                 AfterExternalQuestOpen(questID)
@@ -1771,6 +2326,9 @@ local function Build()
     scroll:SetScrollChild(child)
     EnableWheel(scroll)
     EnableWheel(child)
+    if scroll.ScrollBar then
+        EnableWheel(scroll.ScrollBar)
+    end
     state.scroll = scroll
     state.child = child
 
@@ -1846,8 +2404,8 @@ local function Build()
     end
 
     local log = LogFrame()
-    if log and not log._xiusPaneHooked then
-        log._xiusPaneHooked = true
+    if log and not state.logPaneHooked then
+        state.logPaneHooked = true
         log:HookScript("OnShow", function(self)
             local host = Map()
             if not (host and host:IsShown()) then
@@ -1856,7 +2414,7 @@ local function Build()
             if DefaultLogWanted() then
                 self:SetAlpha(0)
                 SetTreeMouse(self, false)
-            elseif PaneOpen() or state.panel then
+            elseif (PaneOpen() or state.panel) and not (InCombatLockdown and InCombatLockdown()) then
                 self:Hide()
             end
         end)
@@ -1883,8 +2441,8 @@ local function Build()
     map:HookScript("OnSizeChanged", function()
         LayoutPane()
     end)
-    if map.UpdateSpacerFrameAnchoring and not map._xiusPaneSpacerHooked then
-        map._xiusPaneSpacerHooked = true
+    if map.UpdateSpacerFrameAnchoring and not state.mapSpacerHooked then
+        state.mapSpacerHooked = true
         hooksecurefunc(map, "UpdateSpacerFrameAnchoring", function()
             LayoutPane()
         end)
@@ -1921,21 +2479,50 @@ local function RaiseOpenDropDown()
     end
 end
 
-local dropWatch = CreateFrame("Frame")
-dropWatch:SetScript("OnUpdate", function()
+local dropWatch = CreateFrame("Frame", nil, _G.WorldMapFrame)
+dropWatch._acc = 0
+dropWatch:SetScript("OnUpdate", function(self, elapsed)
     local map = Map()
-    if map and map:IsShown() then
-        RaiseOpenDropDown()
+    if not (map and map:IsShown()) then
+        if self:GetParent() ~= map and map then
+            self:SetParent(map)
+        end
+        return
     end
+    self._acc = self._acc + (elapsed or 0)
+    if self._acc < 0.1 then
+        return
+    end
+    self._acc = 0
+    RaiseOpenDropDown()
 end)
 
 local loader = CreateFrame("Frame")
 loader:RegisterEvent("PLAYER_LOGIN")
 loader:RegisterEvent("ADDON_LOADED")
 loader:RegisterEvent("QUEST_LOG_UPDATE")
+loader:RegisterEvent("PLAYER_REGEN_ENABLED")
 pcall(loader.RegisterEvent, loader, "QUEST_WATCH_UPDATE")
 loader:SetScript("OnEvent", function(self, event, name)
+    if event == "PLAYER_REGEN_ENABLED" then
+        if state.pendingQuestLogRefresh then
+            state.pendingQuestLogRefresh = nil
+            if state.parchmentShown and state.readingQuest and not state.fillingParchment then
+                ShowParchment(state.readingQuest)
+            elseif state.panel and state.panel:IsShown() then
+                WM.RefreshQuestPane()
+            end
+            if HookQuestClicks then
+                HookQuestClicks()
+            end
+        end
+        return
+    end
     if event == "QUEST_LOG_UPDATE" or event == "QUEST_WATCH_UPDATE" then
+        if InCombatLockdown and InCombatLockdown() then
+            state.pendingQuestLogRefresh = true
+            return
+        end
         if state.parchmentShown and state.readingQuest and not state.fillingParchment then
             ShowParchment(state.readingQuest)
         elseif state.panel and state.panel:IsShown() then
@@ -1947,6 +2534,10 @@ loader:SetScript("OnEvent", function(self, event, name)
         return
     end
     if event == "PLAYER_LOGIN" or name == "Blizzard_WorldMap" or name == "Blizzard_ObjectiveTracker" then
+        if InCombatLockdown and InCombatLockdown() then
+            state.pendingQuestLogRefresh = true
+            return
+        end
         Build()
         if HookQuestClicks then
             HookQuestClicks()

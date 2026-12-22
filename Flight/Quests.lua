@@ -169,7 +169,7 @@ local function FrameOf(value)
 end
 
 local function TextureOf(tex)
-    if not (tex and tex.GetTexture) then
+    if not tex or not tex.GetTexture then
         return nil
     end
     local ok, path = pcall(tex.GetTexture, tex)
@@ -183,7 +183,7 @@ local function TextureOf(tex)
 end
 
 local function VertexOf(tex)
-    if not (tex and tex.GetVertexColor) then
+    if not tex or not tex.GetVertexColor then
         return 1, 1, 1, 1
     end
     local ok, r, g, b, a = pcall(tex.GetVertexColor, tex)
@@ -194,7 +194,7 @@ local function VertexOf(tex)
 end
 
 local function TexCoordOf(tex)
-    if not (tex and tex.GetTexCoord) then
+    if not tex or not tex.GetTexCoord then
         return nil
     end
     local ok, ulx, uly, llx, lly, urx, ury, lrx, lry = pcall(tex.GetTexCoord, tex)

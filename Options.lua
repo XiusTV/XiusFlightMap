@@ -78,6 +78,10 @@ local function BuildWorld(api, w)
         w.revealFog = v and true or false
         ns.ApplyWorldSettings()
     end)
+    api:AddCheckbox("Unexplored discovery pins", function() return w.showExplorePins == true end, function(v)
+        w.showExplorePins = v and true or false
+        ns.ApplyWorldSettings()
+    end)
     api:AddSection("Shops & Trainers")
     api:AddCheckbox("Shops, trainers, and vendors", function() return w.showServices ~= false end, function(v)
         w.showServices = v and true or false
@@ -268,34 +272,35 @@ local function BuildGPS(api, f)
     api:AddSection("GPS")
     api:AddCheckbox("Enable GPS", function() return f.gpsEnabled ~= false end, function(v)
         f.gpsEnabled = v and true or false
+        if not f.gpsEnabled and ns.GPS and ns.GPS.Clear then
+            ns.GPS.Clear()
+        end
         ApplyFlight()
     end)
-    api:AddCheckbox("Waypoint arrow", function() return f.gpsArrow ~= false end, function(v)
+    api:AddCheckbox("Show GPS window", function() return f.gpsArrow ~= false end, function(v)
         f.gpsArrow = v and true or false
         ApplyFlight()
     end)
-    api:AddDropdown("GPS arrow size", {
-        { value = 0.8, text = "Small" },
+    api:AddDropdown("GPS window size", {
+        { value = 0.85, text = "Small" },
         { value = 1, text = "Normal" },
-        { value = 1.4, text = "Large" },
+        { value = 1.25, text = "Large" },
     }, function()
         return f.gpsArrowScale or 1
     end, function(v)
         f.gpsArrowScale = tonumber(v) or 1
         ApplyFlight()
     end)
-    api:AddCheckbox("Distance popup", function() return f.gpsPopup ~= false end, function(v)
-        f.gpsPopup = v and true or false
+    api:AddCheckbox("Lock GPS window", function() return f.gpsLockArrow == true end, function(v)
+        f.gpsLockArrow = v and true or false
         ApplyFlight()
     end)
-    api:AddDropdown("Distance popup size", {
-        { value = 0.85, text = "Small" },
-        { value = 1, text = "Normal" },
-        { value = 1.25, text = "Large" },
-    }, function()
-        return f.gpsPopupScale or 0.85
-    end, function(v)
-        f.gpsPopupScale = tonumber(v) or 0.85
+    api:AddCheckbox("Path dots on World Map & Minimap", function() return f.gpsPathDots ~= false end, function(v)
+        f.gpsPathDots = v and true or false
+        ApplyFlight()
+    end)
+    api:AddCheckbox("Route line on the map", function() return f.gpsRouteLine ~= false end, function(v)
+        f.gpsRouteLine = v and true or false
         ApplyFlight()
     end)
     api:AddCheckbox("Clear GPS on arrival", function() return f.gpsAutoClear ~= false end, function(v)
@@ -313,21 +318,9 @@ local function BuildGPS(api, f)
         f.gpsArriveYards = math_floor((tonumber(v) or 12) + 0.5)
         ApplyFlight()
     end)
-    api:AddCheckbox("Route line on the map", function() return f.gpsRouteLine ~= false end, function(v)
-        f.gpsRouteLine = v and true or false
-        ApplyFlight()
-    end)
-    api:AddCheckbox("Lock GPS arrow", function() return f.gpsLockArrow == true end, function(v)
-        f.gpsLockArrow = v and true or false
-        ApplyFlight()
-    end)
-    api:AddCheckbox("Lock distance popup", function() return f.gpsLockPopup == true end, function(v)
-        f.gpsLockPopup = v and true or false
-        ApplyFlight()
-    end)
     api:AddSection("Actions")
     api:AddButtonGroup({
-        { text = "Reset GPS arrow", width = 120, onClick = function()
+        { text = "Reset GPS position", width = 135, onClick = function()
             if ns.GPS and ns.GPS.ResetArrow then ns.GPS.ResetArrow() end
         end },
     })

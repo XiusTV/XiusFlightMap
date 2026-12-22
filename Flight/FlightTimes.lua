@@ -126,7 +126,7 @@ local function PersistActive(f)
 end
 
 local function EstimateLegSeconds(n1, n2)
-    if not (n1 and n2 and n1.cx and n1.cy and n2.cx and n2.cy) then
+    if not n1 or not n2 or not n1.cx or not n1.cy or not n2.cx or not n2.cy then
         return nil
     end
     local dx = n1.cx - n2.cx
@@ -140,7 +140,7 @@ end
 
 -- Sum measured or estimated hop times along TaxiGetNodeSlot path.
 function FT.GetRouteSummary(node, bySlot)
-    if not (node and node.kind == "REACHABLE" and type(GetNumRoutes) == "function") then
+    if not node or node.kind ~= "REACHABLE" or type(GetNumRoutes) ~= "function" then
         return nil, false, nil
     end
     local slot = Safe.Number(node.slot)
@@ -199,7 +199,7 @@ function FT.GetRouteSummary(node, bySlot)
             break
         end
     end
-    if origin then
+    if origin and node then
         local direct = FT.GetSaved(origin.name, node.name)
         if direct and direct > 0 then
             return direct, true, stops
@@ -373,7 +373,7 @@ end
 local function UpdateHudVisuals(now)
     local hud = state.hud
     local f = state.flight
-    if not (hud and f) then
+    if not hud or not f then
         return
     end
     local destTitle = ShortName(f.toName)
@@ -647,10 +647,14 @@ local function RestoreAfterReload()
         return
     end
     local saved = ns.flightDB and ns.flightDB.activeFlight
-    if type(saved) ~= "table" or not Safe.Number(saved.startEpoch) then
+    if type(saved) ~= "table" then
         return
     end
-    local elapsed = math_max(0, time() - saved.startEpoch)
+    local startEpoch = Safe.Number(saved.startEpoch)
+    if not startEpoch then
+        return
+    end
+    local elapsed = math_max(0, time() - startEpoch)
     if elapsed > 1800 then
         PersistActive(nil)
         return

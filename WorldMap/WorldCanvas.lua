@@ -623,6 +623,9 @@ local function ExploredLookup(zoneID)
 end
 
 local function PieceExplored(piece, files, keys, at)
+    if not piece or not files or not keys or not at then
+        return false
+    end
     local width, height, ox, oy = piece[1], piece[2], piece[3], piece[4]
     if keys[width .. ":" .. height .. ":" .. ox .. ":" .. oy] then
         return true
@@ -644,6 +647,11 @@ local function PieceExplored(piece, files, keys, at)
     return false
 end
 
+-- Classic art fallback IDs that contain extra sub-zone overlays omitted by Forever art (e.g. Zul'Gurub in STV).
+local EXTRA_CLASSIC_ART = {
+    [1434] = 1238,
+}
+
 local function FogPiecesForZone(zoneID)
     local catalog = ns.FogOverlays
     if type(catalog) ~= "table" then
@@ -659,6 +667,7 @@ local function FogPiecesForZone(zoneID)
     local fallback = type(ns.FogArtByMap) == "table" and ns.FogArtByMap[zoneID] or nil
     local livePieces = live and catalog[live] or nil
     local fallbackPieces = fallback and catalog[fallback] or nil
+    local base = livePieces or fallbackPieces
     if livePieces and fallbackPieces and live ~= fallback then
         local _, keys = ExploredLookup(zoneID)
         local liveHits, fallbackHits = 0, 0
@@ -675,55 +684,159 @@ local function FogPiecesForZone(zoneID)
             end
         end
         if fallbackHits > liveHits then
-            return fallbackPieces
+            base = fallbackPieces
         end
     end
-    return livePieces or fallbackPieces
+    local extraArt = EXTRA_CLASSIC_ART[zoneID]
+    local extraPieces = extraArt and catalog[extraArt] or nil
+    if base and extraPieces and extraPieces ~= base then
+        local merged = {}
+        for i = 1, #base do
+            merged[i] = base[i]
+        end
+        for i = 1, #extraPieces do
+            local ep = extraPieces[i]
+            local dup = false
+            for j = 1, #base do
+                local bp = base[j]
+                if math.abs(bp[3] - ep[3]) <= 12 and math.abs(bp[4] - ep[4]) <= 12 then
+                    dup = true
+                    break
+                end
+            end
+            if not dup then
+                merged[#merged + 1] = ep
+            end
+        end
+        return merged
+    end
+    return base
+end
+
+-- Un-zoned exterior regions (AQ, Uldum, Zephras Isle) in continent normalized coords.
+local EXTERIOR_FOG_REGIONS = {
+    { cont = 1, adj = 1451, u0 = 0.22, v0 = 0.80, u1 = 0.44, v1 = 0.98 }, -- Ahn'Qiraj / Silithus south
+    { cont = 1, adj = 1446, u0 = 0.42, v0 = 0.82, u1 = 0.58, v1 = 0.98 }, -- Uldum
+    { cont = 1, adj = 1445, u0 = 0.65, v0 = 0.55, u1 = 0.80, v1 = 0.72 }, -- Zephras Isle
+}
+
+local function DrawLandMaskedVeil(self, mapIndex, u0, v0, u1, v1, cw, ch, alpha)
+    local tex = AcquireFogTex(self, "fogPool", "ARTWORK")
+    tex:SetColorTexture(0.025, 0.03, 0.04, alpha or 0.78)
+    tex:SetVertexColor(1, 1, 1)
+    tex:SetAlpha(1)
+    PlaceHostRect(tex, self.fogFrame, u0, v0, u1, v1, cw, ch)
+    tex._u0, tex._v0, tex._u1, tex._v1 = u0, v0, u1, v1
+    local landMask = self.landMasks and self.landMasks[mapIndex]
+    if landMask and tex.AddMaskTexture then
+        pcall(tex.AddMaskTexture, tex, landMask)
+        tex._mask = landMask
+    end
+    tex:Show()
 end
 
 local function DrawCatalogFog(self, host, cw, ch)
     local zones = FogZonesForHost(host)
+    -- Check whether each continent has ANY explored sub-zone at all.
+    local contHasExplored = { [0] = false, [1] = false }
+    local zoneExploredCount = {}
     for i = 1, #zones do
         local zoneID = zones[i]
-        local pieces = FogPiecesForZone(zoneID)
-        local zl, zt, zr, zb = ZoneOnHost(zoneID, host)
-        if type(pieces) == "table" and zl then
-            local layerW, layerH, tileW, tileH = ZoneArt(zoneID)
-            local files, keys, at = ExploredLookup(zoneID)
-            for p = 1, #pieces do
-                local piece = pieces[p]
-                local width, height, ox, oy = piece[1], piece[2], piece[3], piece[4]
-                local ids = piece[5]
-                if not PieceExplored(piece, files, keys, at) and type(ids) == "table" then
-                    local cols = math.max(1, math.ceil(width / tileW))
-                    local rows = math.max(1, math.ceil(height / tileH))
-                    for row = 0, rows - 1 do
-                        for col = 0, cols - 1 do
-                            local file = ids[row * cols + col + 1]
-                            if file then
-                                local pw = (col < cols - 1) and tileW or (width - col * tileW)
-                                local ph = (row < rows - 1) and tileH or (height - row * tileH)
-                                if pw > 0 and ph > 0 then
-                                    local px = ox + col * tileW
-                                    local py = oy + row * tileH
-                                    local u0 = zl + (px / layerW) * (zr - zl)
-                                    local v0 = zt + (py / layerH) * (zb - zt)
-                                    local u1 = zl + ((px + pw) / layerW) * (zr - zl)
-                                    local v1 = zt + ((py + ph) / layerH) * (zb - zt)
-                                    local tex = AcquireFogTex(self, "fogPool", "ARTWORK")
-                                    local mask = AcquireMask(self)
-                                    mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-                                    PlaceFogMask(mask, self.fogFrame, u0, v0, u1, v1, cw, ch, pw, ph)
-                                    tex:SetColorTexture(0.025, 0.03, 0.04, 0.78)
-                                    tex:SetVertexColor(1, 1, 1)
-                                    tex:SetAlpha(1)
-                                    PlaceHostRect(tex, self.fogFrame, u0, v0, u1, v1, cw, ch)
-                                    tex._u0, tex._v0, tex._u1, tex._v1 = u0, v0, u1, v1
-                                    if tex.AddMaskTexture then
-                                        tex:AddMaskTexture(mask)
-                                        tex._mask = mask
+        local _, _, at = ExploredLookup(zoneID)
+        local n = (type(at) == "table") and #at or 0
+        zoneExploredCount[zoneID] = n
+        if n > 0 then
+            local ci = Geometry.ContinentIndexForHost(zoneID)
+            if ci == 0 or ci == 1 then
+                contHasExplored[ci] = true
+            end
+        end
+    end
+
+    -- If an entire continent is 100% unexplored, draw one clean coastline-masked veil over it.
+    local fullContinentFogged = { [0] = false, [1] = false }
+    for mapIndex = 0, 1 do
+        if not contHasExplored[mapIndex] and self.landMasks and self.landMasks[mapIndex] then
+            local places = Geometry.GetLandPlaces(mapIndex, host)
+            local lc = Data.LAND_CANVASES and Data.LAND_CANVASES[mapIndex]
+            local place = places and places[3]
+            local lod = lc and lc.lods and lc.lods[3]
+            if place and lod and place.du and place.dv then
+                local u0 = place.u0
+                local v0 = place.v0
+                local u1 = u0 + lod.width * place.du
+                local v1 = v0 + lod.height * place.dv
+                DrawLandMaskedVeil(self, mapIndex, u0, v0, u1, v1, cw, ch, 0.78)
+                fullContinentFogged[mapIndex] = true
+            end
+        end
+    end
+
+    -- Cover exterior un-zoned regions on partially-explored continents when their adjacent zone is unexplored.
+    for i = 1, #EXTERIOR_FOG_REGIONS do
+        local reg = EXTERIOR_FOG_REGIONS[i]
+        if not fullContinentFogged[reg.cont] and (zoneExploredCount[reg.adj] or 0) == 0 then
+            local contMap = Geometry.ContinentMapIDFor(reg.cont)
+            if contMap then
+                local u0, v0 = Geometry.Convert(contMap, host, reg.u0, reg.v0)
+                local u1, v1 = Geometry.Convert(contMap, host, reg.u1, reg.v1)
+                if u0 and v0 and u1 and v1 then
+                    DrawLandMaskedVeil(self, reg.cont, math.min(u0, u1), math.min(v0, v1), math.max(u0, u1), math.max(v0, v1), cw, ch, 0.76)
+                end
+            end
+        end
+    end
+
+    for i = 1, #zones do
+        local zoneID = zones[i]
+        local ci = Geometry.ContinentIndexForHost(zoneID)
+        if not (ci and fullContinentFogged[ci]) then
+            local pieces = FogPiecesForZone(zoneID)
+            local zl, zt, zr, zb = ZoneOnHost(zoneID, host)
+            if type(pieces) == "table" and zl then
+                local layerW, layerH, tileW, tileH = ZoneArt(zoneID)
+                local files, keys, at = ExploredLookup(zoneID)
+                local zeroExplored = ((zoneExploredCount[zoneID] or 0) == 0)
+                if zeroExplored and (ci == 0 or ci == 1) then
+                    -- Completely unexplored zone: veil the full zone footprint clipped to coastline.
+                    DrawLandMaskedVeil(self, ci, zl, zt, zr, zb, cw, ch, 0.76)
+                else
+                    for p = 1, #pieces do
+                        local piece = pieces[p]
+                        local width, height, ox, oy = piece[1], piece[2], piece[3], piece[4]
+                        local ids = piece[5]
+                        if not PieceExplored(piece, files, keys, at) and type(ids) == "table" then
+                            local cols = math.max(1, math.ceil(width / tileW))
+                            local rows = math.max(1, math.ceil(height / tileH))
+                            for row = 0, rows - 1 do
+                                for col = 0, cols - 1 do
+                                    local file = ids[row * cols + col + 1]
+                                    if file then
+                                        local pw = (col < cols - 1) and tileW or (width - col * tileW)
+                                        local ph = (row < rows - 1) and tileH or (height - row * tileH)
+                                        if pw > 0 and ph > 0 then
+                                            local px = ox + col * tileW
+                                            local py = oy + row * tileH
+                                            local u0 = zl + (px / layerW) * (zr - zl)
+                                            local v0 = zt + (py / layerH) * (zb - zt)
+                                            local u1 = zl + ((px + pw) / layerW) * (zr - zl)
+                                            local v1 = zt + ((py + ph) / layerH) * (zb - zt)
+                                            local tex = AcquireFogTex(self, "fogPool", "ARTWORK")
+                                            local mask = AcquireMask(self)
+                                            mask:SetTexture(file, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+                                            PlaceFogMask(mask, self.fogFrame, u0, v0, u1, v1, cw, ch, pw, ph)
+                                            tex:SetColorTexture(0.025, 0.03, 0.04, 0.78)
+                                            tex:SetVertexColor(1, 1, 1)
+                                            tex:SetAlpha(1)
+                                            PlaceHostRect(tex, self.fogFrame, u0, v0, u1, v1, cw, ch)
+                                            tex._u0, tex._v0, tex._u1, tex._v1 = u0, v0, u1, v1
+                                            if tex.AddMaskTexture then
+                                                tex:AddMaskTexture(mask)
+                                                tex._mask = mask
+                                            end
+                                            tex:Show()
+                                        end
                                     end
-                                    tex:Show()
                                 end
                             end
                         end
@@ -953,7 +1066,7 @@ local function DrawLOD(self, mapIndex, lc, lvl, place, vL, vT, vR, vB, cw, ch, e
 end
 
 local function CanvasPointOnFrame(canvas, frame, u, v)
-    if not (canvas and frame and canvas.GetLeft and frame.GetLeft and u and v) then
+    if not canvas or not frame or not canvas.GetLeft or not frame.GetLeft or not u or not v then
         return nil
     end
     local canvasEff = Safe.Number(canvas.GetEffectiveScale and canvas:GetEffectiveScale(), 1) or 1
@@ -976,7 +1089,7 @@ local function CanvasPointOnFrame(canvas, frame, u, v)
 end
 
 local function CropSeaPic(pic, parent, x0, y0, x1, y1, maxW, maxH)
-    if not (pic and parent and x0 and y0 and x1 and y1 and x1 > x0 and y1 > y0) then
+    if not pic or not parent or not x0 or not y0 or not x1 or not y1 or x1 <= x0 or y1 <= y0 then
         if pic then
             pic:Hide()
         end
@@ -1356,12 +1469,16 @@ local function FadeBlizzardOverlays(self, active)
     end
 end
 
-local CanvasProvider = CreateFromMixins(MapCanvasDataProviderMixin)
+local CanvasProvider = {}
 local RaiseMarkerLayer, HideMarkerMapButtons, SyncMarkerIcons, QueueMarkerRestore
 local UpdateWorldCoords
 
+function CanvasProvider:GetMap()
+    return self.owningMap or _G.WorldMapFrame
+end
+
 function CanvasProvider:OnAdded(map)
-    MapCanvasDataProviderMixin.OnAdded(self, map)
+    self.owningMap = map
     local canvas = map:GetCanvas()
     local root = CreateFrame("Frame", nil, canvas)
     root:SetAllPoints(canvas)
@@ -1665,10 +1782,19 @@ end
 -- Keep the existing icon placement. Only widen the viewport so icons stay
 -- visible when the painted map shows land outside the current map's 0-1 area.
 local function ApplyMarkerProjection()
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
     local api = MarkerAPI()
     local host = provider and provider.host
     local map = provider and provider.GetMap and provider:GetMap()
-    if not (api and host and map) then
+    if not api then
+        return
+    end
+    if not host then
+        return
+    end
+    if not map then
         return
     end
     for oldHost in pairs(markerTouched) do
@@ -1803,6 +1929,9 @@ local function LayoutMarkerPins(map)
 end
 
 SyncMarkerIcons = function(active)
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
     local api = MarkerAPI()
     if not active then
         ClearAllMarkerProjection()
@@ -1842,6 +1971,9 @@ SyncMarkerIcons = function(active)
 end
 
 local function RestoreMarkerWorldIcons()
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
     local map = _G.WorldMapFrame
     if not (map and map.IsShown and map:IsShown() and provider and provider.frame and provider.frame:IsShown()) then
         SyncMarkerIcons(false)
@@ -1905,17 +2037,20 @@ local function SetCoordCVars(hide)
     if type(GetCVar) ~= "function" or type(SetCVar) ~= "function" then
         return
     end
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
     if hide then
         savedCoordCVars = savedCoordCVars or {}
         for i = 1, #COORD_CVARS do
             local name = COORD_CVARS[i]
-            if savedCoordCVars[name] == nil then
-                local ok, value = pcall(GetCVar, name)
-                if ok then
-                    savedCoordCVars[name] = value
-                end
+            local ok, value = pcall(GetCVar, name)
+            if savedCoordCVars[name] == nil and ok then
+                savedCoordCVars[name] = value
             end
-            pcall(SetCVar, name, "0")
+            if not ok or value ~= "0" then
+                pcall(SetCVar, name, "0")
+            end
         end
     elseif savedCoordCVars then
         for i = 1, #COORD_CVARS do
@@ -1951,7 +2086,7 @@ local function ScrubMarkerTitle(map)
     if not border then
         return
     end
-    local title = MapTitleName(map)
+    local title = (coordLabel and coordLabel:IsShown()) and "" or MapTitleName(map)
     if border.GetTitle then
         local ok, text = pcall(border.GetTitle, border)
         if ok and type(text) == "string" and text:find("Cursor:", 1, true) and border.SetTitle then
@@ -1962,7 +2097,7 @@ local function ScrubMarkerTitle(map)
         local regions = { border:GetRegions() }
         for i = 1, #regions do
             local region = regions[i]
-            if region and region.GetText and region.SetText then
+            if region and region ~= coordLabel and region.GetText and region.SetText then
                 local ok, text = pcall(region.GetText, region)
                 if ok and type(text) == "string" and text:find("Cursor:", 1, true) then
                     pcall(region.SetText, region, title)
@@ -1972,40 +2107,124 @@ local function ScrubMarkerTitle(map)
     end
 end
 
+local coordHost
+local coordLastText
+
+local function SetStockTitleAlpha(map, alpha)
+    local border = map and map.BorderFrame
+    if not border then
+        return
+    end
+    local tc = border.TitleContainer
+    if tc and tc.TitleText and tc.TitleText.SetAlpha then
+        pcall(tc.TitleText.SetAlpha, tc.TitleText, alpha)
+    end
+    if border.TitleText and border.TitleText.SetAlpha then
+        pcall(border.TitleText.SetAlpha, border.TitleText, alpha)
+    end
+end
+
 UpdateWorldCoords = function(map, active)
     if not active or not map then
+        if coordHost then
+            coordHost:Hide()
+        end
         if coordLabel then
             coordLabel:Hide()
         end
+        coordLastText = nil
+        SetStockTitleAlpha(map or _G.WorldMapFrame, 1)
         SetCoordCVars(false)
         return
     end
-    SetCoordCVars(true)
-    ScrubMarkerTitle(map)
-    local canvas = map.GetCanvas and map:GetCanvas()
-    if not canvas then
-        return
+    local parent = map.BorderFrame or map
+    if not coordHost then
+        coordHost = CreateFrame("Frame", nil, parent)
+        coordHost:SetSize(440, 20)
+        coordHost:SetPoint("TOP", parent, "TOP", 0, -2)
+        coordHost:SetFrameLevel((parent.GetFrameLevel and parent:GetFrameLevel() or 1) + 40)
+        coordLabel = coordHost:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        coordLabel:SetPoint("CENTER", coordHost, "CENTER", 0, 0)
+        coordLabel:SetJustifyH("CENTER")
+        coordLabel:SetTextColor(1, 0.84, 0.25)
+        coordLabel:SetShadowOffset(1, -1)
+        coordLabel:SetShadowColor(0, 0, 0, 1)
+    elseif coordHost:GetParent() ~= parent then
+        coordHost:SetParent(parent)
+        coordHost:ClearAllPoints()
+        coordHost:SetPoint("TOP", parent, "TOP", 0, -2)
+        coordHost:SetFrameLevel((parent.GetFrameLevel and parent:GetFrameLevel() or 1) + 40)
     end
-    if not coordLabel then
-        coordLabel = canvas:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
-        coordLabel:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", 8, 8)
-        coordLabel:SetJustifyH("LEFT")
-    elseif coordLabel:GetParent() ~= canvas then
-        coordLabel:SetParent(canvas)
-        coordLabel:ClearAllPoints()
-        coordLabel:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", 8, 8)
-    end
+    SetStockTitleAlpha(map, 0)
     local mapID = Safe.Number(map:GetMapID())
     local cursorText, playerText = "", ""
-    if mapID and map.GetNormalizedCursorPosition then
-        local ok, x, y = pcall(map.GetNormalizedCursorPosition, map)
-        x, y = ok and Safe.Number(x), ok and Safe.Number(y)
-        if x and y and x >= 0 and x <= 1 and y >= 0 and y <= 1 then
-            cursorText = string_format("Cursor: %.1f, %.1f", x * 100, y * 100)
+    local container = map.GetCanvasContainer and map:GetCanvasContainer()
+    local overMap = (container and container.IsMouseOver and container:IsMouseOver())
+        or (not container and map.IsMouseOver and map:IsMouseOver())
+    if mapID and overMap then
+        local x, y
+        if container and container.GetNormalizedCursorPosition then
+            local ok, cx, cy = pcall(container.GetNormalizedCursorPosition, container)
+            if ok then
+                x, y = Safe.Number(cx), Safe.Number(cy)
+            end
+        elseif map.GetNormalizedCursorPosition then
+            local ok, cx, cy = pcall(map.GetNormalizedCursorPosition, map)
+            if ok then
+                x, y = Safe.Number(cx), Safe.Number(cy)
+            end
+        end
+        if not (x and y) then
+            local canvas = map.GetCanvas and map:GetCanvas()
+            local cx, cy = Safe.Cursor()
+            if canvas and cx and cy and canvas.GetLeft and canvas.GetTop and canvas.GetWidth and canvas.GetHeight then
+                local scale = Safe.Number(canvas:GetEffectiveScale(), 1) or 1
+                local left = Safe.Number(canvas:GetLeft())
+                local top = Safe.Number(canvas:GetTop())
+                local width = Safe.Number(canvas:GetWidth())
+                local height = Safe.Number(canvas:GetHeight())
+                if left and top and width and height and width > 0 and height > 0 and scale > 0 then
+                    x = ((cx / scale) - left) / width
+                    y = (top - (cy / scale)) / height
+                end
+            end
+        end
+        if x and y then
+            if x >= 0 and x <= 1 and y >= 0 and y <= 1 then
+                cursorText = string_format("Cursor: %.1f, %.1f", x * 100, y * 100)
+            else
+                local cont = Geometry.ContinentIndexForHost(mapID)
+                local contMap = cont and Geometry.ContinentMapIDFor(cont)
+                if contMap and contMap ~= mapID and C_Map and C_Map.GetMapInfoAtPosition then
+                    local cx, cy = Geometry.Convert(mapID, contMap, x, y)
+                    if cx and cy and cx >= 0 and cx <= 1 and cy >= 0 and cy <= 1 then
+                        local okI, info = pcall(C_Map.GetMapInfoAtPosition, contMap, cx, cy)
+                        local hoverID = okI and type(info) == "table" and not Safe.IsSecret(info) and Safe.Number(info.mapID)
+                        if hoverID and hoverID ~= contMap then
+                            local zx, zy = Geometry.Convert(contMap, hoverID, cx, cy)
+                            if zx and zy and zx >= 0 and zx <= 1 and zy >= 0 and zy <= 1 then
+                                local zName = Safe.String(info.name)
+                                if zName and zName ~= "" then
+                                    cursorText = string_format("%s: %.1f, %.1f", zName, zx * 100, zy * 100)
+                                else
+                                    cursorText = string_format("Cursor: %.1f, %.1f", zx * 100, zy * 100)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
         end
     end
-    if mapID and C_Map and C_Map.GetPlayerMapPosition then
-        local ok, pos = pcall(C_Map.GetPlayerMapPosition, mapID, "player")
+    if C_Map and C_Map.GetPlayerMapPosition then
+        local ok, pos = mapID and pcall(C_Map.GetPlayerMapPosition, mapID, "player")
+        if not (ok and pos and not Safe.IsSecret(pos)) and C_Map.GetBestMapForUnit then
+            local okB, bestID = pcall(C_Map.GetBestMapForUnit, "player")
+            bestID = okB and Safe.Number(bestID) or nil
+            if bestID and bestID ~= mapID then
+                ok, pos = pcall(C_Map.GetPlayerMapPosition, bestID, "player")
+            end
+        end
         if ok and pos and not Safe.IsSecret(pos) then
             local px, py = Safe.XY(pos)
             if px and py then
@@ -2013,12 +2232,23 @@ UpdateWorldCoords = function(map, active)
             end
         end
     end
+    local combined
     if cursorText ~= "" and playerText ~= "" then
-        coordLabel:SetText(cursorText .. "\n" .. playerText)
+        combined = cursorText .. "  |  " .. playerText
     else
-        coordLabel:SetText(cursorText ~= "" and cursorText or playerText)
+        combined = cursorText ~= "" and cursorText or playerText
     end
-    coordLabel:Show()
+    if combined ~= coordLastText then
+        coordLastText = combined
+        coordLabel:SetText(combined)
+    end
+    if combined ~= "" then
+        coordHost:Show()
+        coordLabel:Show()
+    else
+        coordHost:Hide()
+        coordLabel:Hide()
+    end
 end
 
 function CanvasProvider:OnHide()
@@ -2193,34 +2423,59 @@ function WM.Refresh()
     RestoreMarkerWorldIcons()
 end
 
+local hooksInstalled = false
+
 local function Attach()
-    if provider or not (WorldMapFrame and WorldMapFrame.AddDataProvider) then
+    if provider or not (WorldMapFrame and WorldMapFrame.GetCanvas) then
         return
     end
     PreloadOcean()
     provider = CreateFromMixins(CanvasProvider)
-    WorldMapFrame:AddDataProvider(provider)
-    if not WorldMapFrame._xiusMarkerButtonHook then
-        WorldMapFrame._xiusMarkerButtonHook = true
-        if type(hooksecurefunc) == "function" and not WorldMapFrame._xiusPaintedMapHook then
-            WorldMapFrame._xiusPaintedMapHook = true
-            hooksecurefunc(WorldMapFrame, "OnMapChanged", function()
-                -- The canvas already redraws this provider while the map opens.
-                -- Drawing again here runs outside that open and taints the read emote.
-                if WM.questFocus and WM.KeepPaintedQuestMap and not WM._keepingPainted and C_Timer and C_Timer.After then
-                    C_Timer.After(0, function()
-                        if WM.questFocus and WM.KeepPaintedQuestMap and not WM._keepingPainted then
-                            WM.KeepPaintedQuestMap()
-                        end
-                    end)
-                end
-            end)
+    provider:OnAdded(WorldMapFrame)
+    if not hooksInstalled then
+        hooksInstalled = true
+        if type(hooksecurefunc) == "function" then
+            if WorldMapFrame.OnMapChanged then
+                hooksecurefunc(WorldMapFrame, "OnMapChanged", function()
+                    if provider and provider.RefreshAllData then
+                        provider:RefreshAllData()
+                    end
+                    if WM.questFocus and WM.KeepPaintedQuestMap and not WM._keepingPainted and C_Timer and C_Timer.After then
+                        C_Timer.After(0, function()
+                            if WM.questFocus and WM.KeepPaintedQuestMap and not WM._keepingPainted then
+                                WM.KeepPaintedQuestMap()
+                            end
+                        end)
+                    end
+                end)
+            end
+            if WorldMapFrame.OnCanvasSizeChanged then
+                hooksecurefunc(WorldMapFrame, "OnCanvasSizeChanged", function()
+                    if provider and provider.OnCanvasSizeChanged then
+                        provider:OnCanvasSizeChanged()
+                    end
+                end)
+            end
+            if WorldMapFrame.OnCanvasScaleChanged then
+                hooksecurefunc(WorldMapFrame, "OnCanvasScaleChanged", function()
+                    if provider and provider.OnCanvasScaleChanged then
+                        provider:OnCanvasScaleChanged()
+                    end
+                end)
+            end
+            if WorldMapFrame.OnCanvasPanChanged then
+                hooksecurefunc(WorldMapFrame, "OnCanvasPanChanged", function()
+                    if provider and provider.OnCanvasPanChanged then
+                        provider:OnCanvasPanChanged()
+                    end
+                end)
+            end
         end
         WorldMapFrame:HookScript("OnShow", function()
             HideMarkerMapButtons()
             QueueMarkerRestore()
-            if provider and provider.Draw then
-                provider:Draw()
+            if provider and provider.OnShow then
+                provider:OnShow()
             end
             if C_Timer and C_Timer.After then
                 C_Timer.After(0, HideMarkerMapButtons)
@@ -2232,6 +2487,14 @@ local function Attach()
                 end)
             end
         end)
+        WorldMapFrame:HookScript("OnHide", function()
+            if provider and provider.OnHide then
+                provider:OnHide()
+            end
+        end)
+    end
+    if WorldMapFrame:IsShown() and provider.OnShow then
+        provider:OnShow()
     end
     EnsureWorldMapButton()
     if WM.EnsureSearchButton then
@@ -2239,16 +2502,27 @@ local function Attach()
     end
     WM.provider = provider
     if not WM._coordWatch then
-        WM._coordWatch = CreateFrame("Frame")
+        WM._coordWatch = CreateFrame("Frame", nil, WorldMapFrame)
         WM._coordWatch:SetScript("OnUpdate", function(_, elapsed)
-            WM._coordAcc = (WM._coordAcc or 0) + (elapsed or 0)
+            local map = _G.WorldMapFrame
+            if not (map and map:IsShown() and provider and provider.host) then
+                return
+            end
+            local dt = elapsed or 0
+            WM._cursorAcc = (WM._cursorAcc or 0) + dt
+            if WM._cursorAcc >= 0.033 then
+                WM._cursorAcc = 0
+                if not WM.held and not WM.viewMoving then
+                    UpdateWorldCoords(map, true)
+                end
+            end
+            WM._coordAcc = (WM._coordAcc or 0) + dt
             if WM._coordAcc < 0.1 then
                 return
             end
             WM._coordAcc = 0
-            local map = _G.WorldMapFrame
-            if map and map:IsShown() and provider and provider.host and not WM.held and not WM.viewMoving then
-                UpdateWorldCoords(map, true)
+            if not WM.held and not WM.viewMoving then
+                SetCoordCVars(true)
                 local canvas = map.GetCanvas and map:GetCanvas()
                 local container = map.GetCanvasContainer and map:GetCanvasContainer()
                 if canvas and container then
@@ -2276,6 +2550,9 @@ local function Attach()
         WM._fogEvents:SetScript("OnEvent", function()
             if WM.ClearFogCache then
                 WM.ClearFogCache()
+            end
+            if WM.ClearExploreCache then
+                WM.ClearExploreCache()
             end
             if provider and provider.Draw then
                 provider:Draw()

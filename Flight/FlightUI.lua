@@ -194,10 +194,10 @@ local function DetectTaxiContinent()
 end
 
 local function ApplyFrameSuppression(tf)
+    pcall(tf.SetAlpha, tf, 0)
     if InCombatLockdown and InCombatLockdown() then
         return
     end
-    pcall(tf.SetAlpha, tf, 0)
     if tf.EnableMouse then
         pcall(tf.EnableMouse, tf, false)
     end
@@ -1033,7 +1033,7 @@ local function DrawPolyline(parent, xs, ys, thickness, r, g, b, a, subLevel)
 end
 
 local function DrawTwoPassPolyline(parent, xs, ys, coreR, coreG, coreB, coreA, underlayA, subLevelBase)
-    if not (xs and ys and #xs >= 2) then
+    if not xs or not ys or #xs < 2 then
         return
     end
     local base = subLevelBase or 1
@@ -1063,7 +1063,7 @@ local function PlaceChevronAt(parent, xs, ys, t, alpha, totalLen)
 end
 
 local function DrawHopChevrons(parent, xs, ys, alpha)
-    if not (RouteCurves and RouteCurves.PolylineLength and xs and ys and #xs >= 2) then
+    if not RouteCurves or not RouteCurves.PolylineLength or not xs or not ys or #xs < 2 then
         return
     end
     local len = RouteCurves.PolylineLength(xs, ys)
@@ -1082,7 +1082,10 @@ local function DrawHopChevrons(parent, xs, ys, alpha)
 end
 
 local function PlaceHopBadge(parent, node, stepNum)
-    if not (parent and node and node.cx and node.cy) then
+    if not parent then
+        return
+    end
+    if not node or not node.cx or not node.cy then
         return
     end
     local vx, vy = CanvasToViewport(node.cx, node.cy)
@@ -1092,7 +1095,11 @@ local function PlaceHopBadge(parent, node, stepNum)
     badge:SetSize(badgeSz, badgeSz)
     badge:ClearAllPoints()
     badge:SetPoint("CENTER", parent, "TOPLEFT", vx + badgeOff, -(vy - badgeOff))
-    badge:SetFrameLevel((UI.pinLayer and UI.pinLayer:GetFrameLevel() or parent:GetFrameLevel()) + 28)
+    local badgeLevel = parent:GetFrameLevel()
+    if UI.pinLayer and UI.pinLayer.GetFrameLevel then
+        badgeLevel = UI.pinLayer:GetFrameLevel()
+    end
+    badge:SetFrameLevel(badgeLevel + 28)
     badge.text:SetText(tostring(stepNum))
     badge:Show()
     RouteViz.activeBadges[#RouteViz.activeBadges + 1] = badge
@@ -1488,6 +1495,14 @@ local function OnPinClick(self)
         return
     end
     if node.kind == "REACHABLE" and type(TakeTaxiNode) == "function" then
+        local inCombat = (InCombatLockdown and InCombatLockdown())
+            or (_G.UnitAffectingCombat and Safe.Flag(pcall(_G.UnitAffectingCombat, "player") and _G.UnitAffectingCombat("player")))
+        if inCombat then
+            if _G.UIErrorsFrame and _G.UIErrorsFrame.AddMessage then
+                pcall(_G.UIErrorsFrame.AddMessage, _G.UIErrorsFrame, "You are in combat!", 1, 0.2, 0.2)
+            end
+            return
+        end
         if FlightTimes then
             local dur, measured, stops = FlightTimes.GetRouteSummary(node, State.bySlot)
             local fromName
@@ -1516,16 +1531,17 @@ local function OnPinClick(self)
             })
         end
         State.takingOff = true
-        State.taxiOpen = false
         pcall(TakeTaxiNode, node.slot)
-        if UI.frame and UI.frame:IsShown() then
-            UI.frame:Hide()
-        end
         if C_Timer and C_Timer.After then
-            C_Timer.After(1.5, function()
+            C_Timer.After(0.6, function()
                 if State.takingOff then
                     State.takingOff = false
-                    if not State.taxiOpen and not (UI.frame and UI.frame:IsShown()) then
+                    -- If TAXIMAP_CLOSED did not fire (e.g. insufficient money or combat), keep our Flight Map open and native TaxiFrame suppressed.
+                    local taxiStillOpen = (_G.TaxiFrame and _G.TaxiFrame:IsShown()) or (_G.FlightMapFrame and _G.FlightMapFrame:IsShown())
+                    if taxiStillOpen then
+                        State.taxiOpen = true
+                        SuppressNativeTaxiFrame()
+                    elseif not State.taxiOpen and not (UI.frame and UI.frame:IsShown()) then
                         RestoreNativeTaxiFrame()
                     end
                 end
@@ -3174,7 +3190,7 @@ function UI.HookWorldMapLayer()
         UI._worldMapHooked = true
         worldMap:HookScript("OnShow", function()
             UI.SyncWorldMapLayer()
-            if worldMap.Raise then
+            if worldMap.Raise and not (InCombatLockdown and InCombatLockdown()) then
                 pcall(worldMap.Raise, worldMap)
             end
         end)
@@ -3194,7 +3210,13 @@ function UI.WatchWorldMapLayer()
     if not UI.mapWatch then
         local watch = CreateFrame("Frame")
         watch:Hide()
-        watch:SetScript("OnUpdate", function()
+        watch._acc = 0
+        watch:SetScript("OnUpdate", function(self, elapsed)
+            self._acc = self._acc + (elapsed or 0)
+            if self._acc < 0.1 then
+                return
+            end
+            self._acc = 0
             UI.SyncWorldMapLayer()
         end)
         UI.mapWatch = watch
@@ -3207,49 +3229,55 @@ local function FlightMapShown()
     return UI.frame and UI.frame:IsShown()
 end
 
+local function HandleGuideEvent(event, unit, spellID)
+    if event == "MERCHANT_SHOW" and Services then
+        Services.OnMerchant()
+        if Guide and FlightMapShown() then Guide.Refresh() end
+    elseif event == "TRAINER_SHOW" and Services then
+        Services.OnTrainer()
+        if Guide and FlightMapShown() then Guide.Refresh() end
+    elseif event == "QUEST_LOG_UPDATE" then
+        if FlightMapShown() then
+            if Quests then Quests.Scan() end
+            if Guide then Guide.Refresh() end
+        end
+    elseif event == "UNIT_SPELLCAST_SUCCEEDED" and Safe.String(unit) == "player" and Services then
+        local name
+        if C_Spell and C_Spell.GetSpellName then
+            name = C_Spell.GetSpellName(spellID)
+        elseif C_Spell and C_Spell.GetSpellInfo then
+            local info = C_Spell.GetSpellInfo(spellID)
+            name = type(info) == "table" and info.name or nil
+        end
+        Services.OnGather(name)
+    elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+        local f = UI.frame
+        local db = ns.flightDB
+        if f and f:IsShown() and db then
+            if event == "PLAYER_REGEN_DISABLED" and (db.combatOpacity or 1) < 1 then
+                f:SetAlpha(db.combatOpacity)
+            else
+                f:SetAlpha(1)
+            end
+        end
+    end
+end
+
 local guideEvents = CreateFrame("Frame")
 guideEvents:RegisterEvent("MERCHANT_SHOW")
 guideEvents:RegisterEvent("TRAINER_SHOW")
 guideEvents:RegisterEvent("QUEST_LOG_UPDATE")
-guideEvents:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+if guideEvents.RegisterUnitEvent then
+    pcall(guideEvents.RegisterUnitEvent, guideEvents, "UNIT_SPELLCAST_SUCCEEDED", "player")
+else
+    guideEvents:RegisterEvent("UNIT_SPELLCAST_SUCCEEDED")
+end
 guideEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
 guideEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
 guideEvents:SetScript("OnEvent", function(_, event, unit, _, spellID)
     -- Opening the world map with M refreshes the quest log. Keep that path
     -- free of flight-map work, and never let a scan error escape this handler.
-    pcall(function()
-        if event == "MERCHANT_SHOW" and Services then
-            Services.OnMerchant()
-            if Guide and FlightMapShown() then Guide.Refresh() end
-        elseif event == "TRAINER_SHOW" and Services then
-            Services.OnTrainer()
-            if Guide and FlightMapShown() then Guide.Refresh() end
-        elseif event == "QUEST_LOG_UPDATE" then
-            if FlightMapShown() then
-                if Quests then Quests.Scan() end
-                if Guide then Guide.Refresh() end
-            end
-        elseif event == "UNIT_SPELLCAST_SUCCEEDED" and unit == "player" and Services then
-            local name
-            if C_Spell and C_Spell.GetSpellName then
-                name = C_Spell.GetSpellName(spellID)
-            elseif C_Spell and C_Spell.GetSpellInfo then
-                local info = C_Spell.GetSpellInfo(spellID)
-                name = type(info) == "table" and info.name or nil
-            end
-            Services.OnGather(name)
-        elseif event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
-            local f = UI.frame
-            local db = ns.flightDB
-            if f and f:IsShown() and db then
-                if event == "PLAYER_REGEN_DISABLED" and (db.combatOpacity or 1) < 1 then
-                    f:SetAlpha(db.combatOpacity)
-                else
-                    f:SetAlpha(1)
-                end
-            end
-        end
-    end)
+    pcall(HandleGuideEvent, event, unit, spellID)
 end)
 
 local eventFrame = CreateFrame("Frame")

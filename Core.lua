@@ -101,6 +101,7 @@ Data.DEFAULTS = {
         gpsAutoClear = true,
         gpsArriveYards = 12,
         gpsRouteLine = true,
+        gpsPathDots = true,
         gpsLockArrow = false,
         gpsLockPopup = false,
         services = {},
@@ -227,10 +228,14 @@ local function SecretSvc()
     return _secretSvc or nil
 end
 
+---@secret-guard v is-secret
 function Safe.IsSecret(v)
     local svc = SecretSvc()
     if svc then
-        return svc:IsSecretTable(v)
+        if type(v) == "table" and svc.IsSecretTable then
+            return svc:IsSecretTable(v)
+        end
+        return svc:IsSecret(v)
     end
     if type(issecretvalue) == "function" then
         local ok, sec = pcall(issecretvalue, v)
@@ -678,6 +683,9 @@ end
 function ns.ApplyFlightSettings()
     if ns.Flight and ns.Flight.ApplySettings then
         ns.Flight.ApplySettings()
+    end
+    if ns.GPS and ns.GPS.Update then
+        ns.GPS.Update()
     end
 end
 

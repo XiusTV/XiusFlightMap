@@ -58,7 +58,7 @@ function Geometry.GetBox(mapID)
         return nil
     end
     c0, c1 = Safe.Number(c0), Safe.Number(c1)
-    if not (c0 and c1 and c0 == c1 and p0 and p1 and not Safe.IsSecret(p0) and not Safe.IsSecret(p1)) then
+    if not c0 or not c1 or c0 ~= c1 or not p0 or not p1 or Safe.IsSecret(p0) or Safe.IsSecret(p1) then
         return nil
     end
     local x0, y0 = p0:GetXY()

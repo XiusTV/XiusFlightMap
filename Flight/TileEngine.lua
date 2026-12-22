@@ -753,12 +753,12 @@ function TileEngine.GetContinentCanvasBounds(uiMapID)
         return ar.minX * state.baseW, ar.minY * state.baseH, ar.maxX * state.baseW, ar.maxY * state.baseH
     end
     local rect = Data.GetContinentRect(id)
-    if not (rect and rect.focusU0 and rect.focusU1) then
+    if not rect or not rect.focusU0 or not rect.focusU1 or not rect.focusV0 or not rect.focusV1 or not rect.map then
         return 0, 0, state.baseW, state.baseH
     end
     local x0, y0 = TileEngine.WorldToCanvas(rect.map, rect.focusU0, rect.focusV0)
     local x1, y1 = TileEngine.WorldToCanvas(rect.map, rect.focusU1, rect.focusV1)
-    if not (x0 and y0 and x1 and y1) then
+    if not x0 or not y0 or not x1 or not y1 then
         return 0, 0, state.baseW, state.baseH
     end
     return math_max(0, math_min(x0, x1)), math_max(0, math_min(y0, y1)),

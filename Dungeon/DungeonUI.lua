@@ -236,7 +236,7 @@ local function OverlayPoint(u, v)
 end
 
 local function PlaceOverlay(frame, u, v)
-    if not (frame and u and v and refs.pinLayer) then
+    if not frame or not u or not v or not refs.pinLayer then
         return
     end
     local px, py = OverlayPoint(u, v)
@@ -915,10 +915,12 @@ local function CollectFloorLinks(id)
                 end
                 if host then
                     local hostSide = LastSidePath(byFloor[host])
-                    local _, _, eu, ev = PathEnds(hostSide.pts)
-                    local su, sv = PathEnds(side.pts)
-                    AddFloorLink(links, seen, host, eu, ev, floor)
-                    AddFloorLink(links, seen, floor, su, sv, host)
+                    if hostSide and hostSide.pts and side and side.pts then
+                        local _, _, eu, ev = PathEnds(hostSide.pts)
+                        local su, sv = PathEnds(side.pts)
+                        AddFloorLink(links, seen, host, eu, ev, floor)
+                        AddFloorLink(links, seen, floor, su, sv, host)
+                    end
                 end
             end
         end
@@ -1862,7 +1864,7 @@ local function PlayerDungeonFloor(instanceID)
         end
     end
 
-    if art.start and art.start >= 1 and art.start <= floorCount then
+    if art and art.start and art.start >= 1 and art.start <= floorCount then
         return art.start
     end
     return 1
