@@ -333,6 +333,28 @@ local function Row(index)
             ns.Dungeon.SelectBoss(self.bossIndex)
             return
         end
+        if self.questID and button == "LeftButton"
+            and ((IsModifiedClick and IsModifiedClick("CHATLINK")) or (IsShiftKeyDown and IsShiftKeyDown())) then
+            local link
+            if type(_G.GetQuestLink) == "function" then
+                local okL, raw = pcall(_G.GetQuestLink, self.questID)
+                link = okL and Safe.String(raw) or nil
+            end
+            if not link and self.title and self.title ~= "" then
+                link = "|cffffff00|Hquest:" .. tostring(self.questID) .. ":-1|h[" .. self.title .. "]|h|r"
+            end
+            local insertFn = (_G.ChatFrameUtil and _G.ChatFrameUtil.InsertLink) or _G.ChatEdit_InsertLink
+            if link and type(insertFn) == "function" then
+                local okI, inserted = pcall(insertFn, link)
+                if okI and inserted then
+                    return
+                end
+            end
+            if self.track and self.track:IsShown() and self.track.Click then
+                self.track:Click()
+                return
+            end
+        end
         if self.questID and WM.ShowQuestOnPaintedMap then
             WM.ShowQuestOnPaintedMap(self.questID, button ~= "RightButton")
         end
@@ -645,11 +667,47 @@ function WM.FocusService(rec, navigate)
     end
 end
 
+local function UpdateQuestCount()
+    if not state.questCount then
+        return
+    end
+    local numQuests
+    if C_QuestLog and type(C_QuestLog.GetNumQuestLogEntries) == "function" then
+        local ok, _, q = pcall(C_QuestLog.GetNumQuestLogEntries)
+        numQuests = ok and Safe.Number(q) or nil
+    elseif type(GetNumQuestLogEntries) == "function" then
+        local ok, _, q = pcall(GetNumQuestLogEntries)
+        numQuests = ok and Safe.Number(q) or nil
+    end
+    local maxQuests
+    if C_QuestLog and type(C_QuestLog.GetMaxNumQuestsCanAccept) == "function" then
+        local ok, m = pcall(C_QuestLog.GetMaxNumQuestsCanAccept)
+        maxQuests = ok and Safe.Number(m) or nil
+    end
+    if not maxQuests or maxQuests <= 0 then
+        maxQuests = Safe.Number(_G.MAX_QUESTLOG_QUESTS, 20) or 20
+    end
+    if numQuests then
+        state.questCount:SetText(numQuests .. "/" .. maxQuests)
+        if numQuests >= maxQuests then
+            state.questCount:SetTextColor(1.0, 0.30, 0.25)
+        elseif numQuests >= maxQuests - 3 then
+            state.questCount:SetTextColor(1.0, 0.78, 0.25)
+        else
+            state.questCount:SetTextColor(0.82, 0.80, 0.72)
+        end
+        state.questCount:Show()
+    else
+        state.questCount:Hide()
+    end
+end
+
 function WM.RefreshQuestPane()
     if not state.panel then
         return
     end
     LayoutTabs()
+    UpdateQuestCount()
     if not state.panel:IsShown() then
         return
     end
@@ -2288,6 +2346,12 @@ local function Build()
     local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", 10, -8)
     title:SetText("Quest Log")
+
+    local questCount = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    questCount:SetPoint("LEFT", title, "RIGHT", 6, 0)
+    questCount:SetTextColor(0.82, 0.80, 0.72)
+    state.questCount = questCount
+    UpdateQuestCount()
 
     local search = CreateFrame("EditBox", "XiusMapsWorldPaneSearch", panel, "InputBoxTemplate")
     search:SetHeight(20)

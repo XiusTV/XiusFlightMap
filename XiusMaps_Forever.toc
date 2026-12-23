@@ -2,7 +2,7 @@
 ## Title: |cffFFD100Xius|r Maps
 ## Notes: Unified Azeroth world map, dungeon maps & routing, and flight master map. /xmaps
 ## Author: Xius
-## Version: 1.2.2
+## Version: 1.2.3
 ## IconTexture: Interface\Icons\INV_Misc_Map_01
 ## Group: XiusCore
 ## X-Part-Of: XiusCore

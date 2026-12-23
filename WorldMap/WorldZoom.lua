@@ -198,6 +198,9 @@ end
 -- Widen pan limits only after Blizzard has finished opening the map.
 -- Writing them during ResetZoom taints the read that happens before the emote.
 local function WidenPaintedExtents(overrideScale)
+    if InCombatLockdown and InCombatLockdown() then
+        return
+    end
     if not map or not container or not container.CalculateScrollExtents then
         return
     end
@@ -235,13 +238,19 @@ local function PanPainted(scale, nx, ny)
     if not (container and scale and nx and ny) then
         return
     end
-    WidenPaintedExtents(scale)
+    local inCombat = InCombatLockdown and InCombatLockdown()
+    if not inCombat then
+        WidenPaintedExtents(scale)
+    end
     if container.InstantPanAndZoom then
         if securecallfunction then
             pcall(securecallfunction, container.InstantPanAndZoom, container, scale, nx, ny, true)
         else
             pcall(container.InstantPanAndZoom, container, scale, nx, ny, true)
         end
+    end
+    if inCombat then
+        return
     end
     WidenPaintedExtents(scale)
     local minX = Safe.Number(container.scrollXExtentsMin, nx) or nx
