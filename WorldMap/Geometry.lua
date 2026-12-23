@@ -266,14 +266,21 @@ function Geometry.View(map)
     local vw = Safe.Width(container, cw)
     local vh = Safe.Height(container, ch)
     local scale = Safe.Number(container and container.GetCanvasScale and container:GetCanvasScale(), 1) or 1
-    local sx = Safe.Number(container and container.GetHorizontalScroll and container:GetHorizontalScroll(), 0) or 0
-    local sy = Safe.Number(container and container.GetVerticalScroll and container:GetVerticalScroll(), 0) or 0
     if cw <= 0 or ch <= 0 or scale <= 0 then
         return 0, 0, 1, 1
     end
+    local spanW = (vw / scale) / cw
+    local spanH = (vh / scale) / ch
+    local nx = container and container.GetNormalizedHorizontalScroll and Safe.Number(container:GetNormalizedHorizontalScroll())
+    local ny = container and container.GetNormalizedVerticalScroll and Safe.Number(container:GetNormalizedVerticalScroll())
+    if nx and ny then
+        return nx - spanW * 0.5, ny - spanH * 0.5, nx + spanW * 0.5, ny + spanH * 0.5
+    end
+    local sx = Safe.Number(container and container.GetHorizontalScroll and container:GetHorizontalScroll(), 0) or 0
+    local sy = Safe.Number(container and container.GetVerticalScroll and container:GetVerticalScroll(), 0) or 0
     local left = sx / cw
     local top = sy / ch
-    return left, top, left + (vw / scale) / cw, top + (vh / scale) / ch
+    return left, top, left + spanW, top + spanH
 end
 
 function Geometry.GetZoom(map)

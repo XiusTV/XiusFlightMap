@@ -183,12 +183,13 @@ local function ComputeExtents(self, host, scale)
     end
     local vw = Safe.Width(self, 1002)
     local vh = Safe.Height(self, 668)
-    local share = math_min(self:NormalizeHorizontalSize(vw / scale), self:NormalizeVerticalSize(vh / scale))
-    local width = share * (r - l)
-    local height = share * (b - t)
+    local shareX = self:NormalizeHorizontalSize(vw / scale)
+    local shareY = self:NormalizeVerticalSize(vh / scale)
+    local width = shareX * (r - l)
+    local height = shareY * (b - t)
     local widest = WidestContinentWidth()
     local denom = 1 - widest
-    local grown = (denom > 0.01) and Clamp((1 - width) / denom, 0, 1) or 1
+    local grown = (denom > 0.01) and Clamp((1 - math_min(width, height)) / denom, 0, 1) or 1
     local x0, x1 = Range(left * grown, 1 + (right - 1) * grown, width)
     local y0, y1 = Range(top * grown, 1 + (bottom - 1) * grown, height)
     return (x0 - l) / (r - l), (x1 - l) / (r - l), (y0 - t) / (b - t), (y1 - t) / (b - t)
@@ -196,10 +197,7 @@ end
 
 -- Widen pan limits only after Blizzard has finished opening the map.
 -- Writing them during ResetZoom taints the read that happens before the emote.
-local function WidenPaintedExtents()
-    if InCombatLockdown and InCombatLockdown() then
-        return
-    end
+local function WidenPaintedExtents(overrideScale)
     if not map or not container or not container.CalculateScrollExtents then
         return
     end
@@ -207,7 +205,7 @@ local function WidenPaintedExtents()
     if not IsActiveHost(host) then
         return
     end
-    local scale = Safe.Number(container.GetCanvasScale and container:GetCanvasScale(), 1) or 1
+    local scale = overrideScale or Safe.Number(container.GetCanvasScale and container:GetCanvasScale(), 1) or 1
     local x0, x1, y0, y1 = ComputeExtents(container, host, scale)
     if x0 then
         container.scrollXExtentsMin = x0
@@ -237,10 +235,7 @@ local function PanPainted(scale, nx, ny)
     if not (container and scale and nx and ny) then
         return
     end
-    if InCombatLockdown and InCombatLockdown() then
-        return
-    end
-    WidenPaintedExtents()
+    WidenPaintedExtents(scale)
     if container.InstantPanAndZoom then
         if securecallfunction then
             pcall(securecallfunction, container.InstantPanAndZoom, container, scale, nx, ny, true)
@@ -248,7 +243,7 @@ local function PanPainted(scale, nx, ny)
             pcall(container.InstantPanAndZoom, container, scale, nx, ny, true)
         end
     end
-    WidenPaintedExtents()
+    WidenPaintedExtents(scale)
     local minX = Safe.Number(container.scrollXExtentsMin, nx) or nx
     local maxX = Safe.Number(container.scrollXExtentsMax, nx) or nx
     local minY = Safe.Number(container.scrollYExtentsMin, ny) or ny
@@ -275,6 +270,10 @@ local function PanPainted(scale, nx, ny)
             pcall(container.SetNormalizedVerticalScroll, container, ny)
         end
     end
+    container.currentScrollX = nx
+    container.targetScrollX = nx
+    container.currentScrollY = ny
+    container.targetScrollY = ny
 end
 
 function WM.PanPainted(scale, nx, ny)
@@ -536,6 +535,11 @@ local function StepHost(toID)
         local vw = Safe.Width(container, cw)
         local targetScale = vw / ((r - l) * cw)
         PanPainted(targetScale, (l + r) / 2, (t + b) / 2)
+        scaleSnap = Safe.Number(container:GetCanvasScale(), targetScale) or targetScale
+        scrollXSnap = Safe.Number(container:GetHorizontalScroll(), 0) or 0
+        scrollYSnap = Safe.Number(container:GetVerticalScroll(), 0) or 0
+        stillFor = 0
+        pending = false
     end
     if WM.SetHeld then
         WM.SetHeld(false)
